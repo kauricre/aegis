@@ -447,6 +447,19 @@ func TestSignatureAgentMember(t *testing.T) {
 			components: `"signature-agent";key="sig1"`,
 			want:       wantMember{ignored: ErrInvalidAgentMember},
 		},
+		{
+			name:       "legacy covered with an empty key",
+			header:     []string{`"https://myexample.com"`},
+			components: `"signature-agent";key=""`,
+			want:       wantMember{ignored: ErrInvalidAgentMember},
+		},
+		{
+			// A dictionary key is never empty, so no member has it.
+			name:       "dictionary covered with an empty key",
+			header:     []string{`sig1="https://myexample.com"`},
+			components: `"signature-agent";key=""`,
+			err:        ErrProfile,
+		},
 		// test_signature_agents_are_parsed_correctly
 		{
 			name:       "the covered member of two",
@@ -480,7 +493,7 @@ func TestSignatureAgentMember(t *testing.T) {
 				if err != nil {
 					return nil, err
 				}
-				m, _, err := signedMember(sa, label, cov)
+				m, _, _, err := signedMember(sa, label, cov)
 				return m, err
 			}()
 			if tt.err != nil {

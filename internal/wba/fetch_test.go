@@ -213,18 +213,19 @@ func TestFetcherCaching(t *testing.T) {
 func TestFetcherTwoStepLookup(t *testing.T) {
 	t.Parallel()
 
-	key := mustGenerate(t, "ed25519")
-	keyID := mustThumbprint(t, key.Public())
-	jwks := jwkSetHandler(t, key, "application/jwk-set+json")
-	var wellKnown atomic.Pointer[http.Handler]
+	key, next := mustGenerate(t, "ed25519"), mustGenerate(t, "ed25519")
+	keyID, nextID := mustThumbprint(t, key.Public()), mustThumbprint(t, next.Public())
+	var wellKnown, atOrigin atomic.Pointer[http.Handler]
 	notFound := http.Handler(http.NotFoundHandler())
 	wellKnown.Store(&notFound)
+	jwks := jwkSetHandler(t, key, "application/jwk-set+json")
+	atOrigin.Store(&jwks)
 	srv := newTestDirectoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == WellKnownPath {
 			(*wellKnown.Load()).ServeHTTP(w, r)
 			return
 		}
-		jwks.ServeHTTP(w, r)
+		(*atOrigin.Load()).ServeHTTP(w, r)
 	}))
 	var now atomic.Pointer[time.Time]
 	start := time.Now()
@@ -240,14 +241,16 @@ func TestFetcherTwoStepLookup(t *testing.T) {
 		t.Fatal(err)
 	}
 	lookup := Lookup{URLs: []*url.URL{{Scheme: "https", Host: origin.Host, Path: WellKnownPath}, origin}}
-	resolveFrom := func(wantID string, wantHits int64) {
+	// resolveFrom checks that the lookup finds a directory with exactly the key
+	// wantKeyID, from wantID, after wantHits requests in all.
+	resolveFrom := func(wantKeyID, wantID string, wantHits int64) {
 		t.Helper()
 		dir, id, err := f.Resolve(context.Background(), lookup)
 		if err != nil {
 			t.Fatalf("Resolve: %v", err)
 		}
-		if _, ok := dir.Key(keyID, *now.Load()); !ok {
-			t.Errorf("directory does not have %s: %+v", keyID, dir.Keys)
+		if len(dir.Keys) != 1 || dir.Keys[0].ID != wantKeyID {
+			t.Errorf("directory: want only %s, got %+v", wantKeyID, dir.Keys)
 		}
 		if id.String() != wantID {
 			t.Errorf("identifier: want %s, got %s", wantID, id)
@@ -257,22 +260,30 @@ func TestFetcherTwoStepLookup(t *testing.T) {
 		}
 	}
 
-	resolveFrom(srv.srv.URL, 2)
-	resolveFrom(srv.srv.URL, 2)
+	resolveFrom(keyID, srv.srv.URL, 2)
+	resolveFrom(keyID, srv.srv.URL, 2)
 
 	// Stale, and the well-known path now fails with 500, which is no reason
 	// to ask the origin. The directory and identifier from before stay.
 	advance(2 * time.Hour)
 	failing := http.Handler(status(http.StatusInternalServerError))
 	wellKnown.Store(&failing)
-	resolveFrom(srv.srv.URL, 3)
-	resolveFrom(srv.srv.URL, 3)
+	resolveFrom(keyID, srv.srv.URL, 3)
+	resolveFrom(keyID, srv.srv.URL, 3)
 
 	// Once the well-known directory exists, it replaces the origin's.
 	advance(MaxNegativeTTL + time.Second)
 	directory := mustDirectoryHandler(t, key)
 	wellKnown.Store(&directory)
-	resolveFrom(srv.srv.URL+WellKnownPath, 4)
+	resolveFrom(keyID, srv.srv.URL+WellKnownPath, 4)
+
+	// Once it is gone again, the origin's directory replaces it, and the
+	// identifier moves with the directory.
+	advance(2 * time.Hour)
+	wellKnown.Store(&notFound)
+	nextJWKS := jwkSetHandler(t, next, "application/jwk-set+json")
+	atOrigin.Store(&nextJWKS)
+	resolveFrom(nextID, srv.srv.URL, 6)
 }
 
 // Away from the well-known path, a JWK Set needs no particular media type and

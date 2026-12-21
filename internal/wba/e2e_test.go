@@ -171,8 +171,9 @@ func TestEndToEndSignatureAgentForms(t *testing.T) {
 		label  string                  // sig1 when empty
 		// keys are the covered signature-agent components besides
 		// "@authority", each by its key, and "" for the bare component. With
-		// unsigned set, the request carries them with a signature that never
-		// verifies, because httpsign cannot sign them.
+		// unsigned set, every one is a keyed component, "" giving key="", and
+		// the request carries them with a signature that never verifies,
+		// because httpsign cannot sign them.
 		keys         []string
 		unsigned     bool
 		wantOutcome  Outcome
@@ -338,6 +339,24 @@ func TestEndToEndSignatureAgentForms(t *testing.T) {
 			unsigned:    true,
 			wantOutcome: OutcomeUnverified,
 			err:         ErrKeyUnknown,
+		},
+		{
+			name:        "legacy value covered with an empty key",
+			routes:      map[string]http.Handler{wellKnown: directory},
+			agent:       []string{`"https://{host}"`},
+			keys:        []string{""},
+			unsigned:    true,
+			wantOutcome: OutcomeUnverified,
+			err:         ErrKeyUnknown,
+		},
+		{
+			name:        "dictionary member covered with an empty key",
+			routes:      map[string]http.Handler{wellKnown: directory},
+			agent:       []string{`sig1="https://{host}"`},
+			keys:        []string{""},
+			unsigned:    true,
+			wantOutcome: OutcomeInvalid,
+			err:         ErrProfile,
 		},
 		{
 			name:         "two members covered, the label's applies",
