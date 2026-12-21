@@ -39,7 +39,7 @@ func TestConformance(t *testing.T) {
 	}
 	respond "{web_bot_auth.outcome} {web_bot_auth.reason}"`)
 
-	for _, v := range slices.Concat(cloudflareVectors, parallaxGrainVectors) {
+	for _, v := range slices.Concat(cloudflareVectors, parallaxGrainVectors, repeatedLabelVectors) {
 		t.Run(v.name, func(t *testing.T) {
 			now.Store(v.now)
 			u, err := url.Parse(v.url)
@@ -52,7 +52,9 @@ func TestConformance(t *testing.T) {
 			}
 			r.Host = u.Host
 			for name, value := range v.header {
-				r.Header.Set(name, value)
+				for _, line := range strings.Split(value, "\n") {
+					r.Header.Add(name, line)
+				}
 			}
 			got := s.send(t, r)
 			if got != v.want {
@@ -92,12 +94,12 @@ func (d directories) Resolve(_ context.Context, id *url.URL) (*samesame.Director
 	return nil, fmt.Errorf("no key directory at %s", id)
 }
 
-// vector is a request from a published set of Web Bot Auth test vectors.
+// vector is a Web Bot Auth test request.
 type vector struct {
 	name        string
 	now         int64 // the Unix time at which the request is checked
 	method, url string
-	header      map[string]string
+	header      map[string]string // a newline in a value starts a second field line
 	body        string
 	want        string // the outcome and reason that web_bot_auth gives it
 }
@@ -387,3 +389,101 @@ var parallaxGrainVectors = []vector{
 		want: "invalid malformed",
 	},
 }
+
+// repeatedLabelVectors repeat the label sig1, which RFC 9421 Sections 4.1 and
+// 4.2 forbid. Cloudflare's verifiers reject a repeat. samesame keeps the last
+// instance of each label, as RFC 9651 parses a dictionary, and checks only
+// that one. These vectors pin that answer, so a samesame release that starts
+// rejecting fails them and the CHANGELOG can say so.
+var repeatedLabelVectors = []vector{
+	{
+		name: "repeated label in Signature, one line, good last", now: 1735689660,
+		method: "GET", url: "https://example.com/",
+		header: map[string]string{
+			"Signature-Agent": `sig1="https://signature-agent.test"`,
+			"Signature-Input": repeatedLabelInput,
+			"Signature":       repeatedLabelBad + ", " + repeatedLabelGood,
+		},
+		want: "verified ",
+	},
+	{
+		name: "repeated label in Signature, one line, good first", now: 1735689660,
+		method: "GET", url: "https://example.com/",
+		header: map[string]string{
+			"Signature-Agent": `sig1="https://signature-agent.test"`,
+			"Signature-Input": repeatedLabelInput,
+			"Signature":       repeatedLabelGood + ", " + repeatedLabelBad,
+		},
+		want: "invalid bad_signature",
+	},
+	{
+		name: "repeated label in Signature, two lines, good last", now: 1735689660,
+		method: "GET", url: "https://example.com/",
+		header: map[string]string{
+			"Signature-Agent": `sig1="https://signature-agent.test"`,
+			"Signature-Input": repeatedLabelInput,
+			"Signature":       repeatedLabelBad + "\n" + repeatedLabelGood,
+		},
+		want: "verified ",
+	},
+	{
+		name: "repeated label in Signature, two lines, good first", now: 1735689660,
+		method: "GET", url: "https://example.com/",
+		header: map[string]string{
+			"Signature-Agent": `sig1="https://signature-agent.test"`,
+			"Signature-Input": repeatedLabelInput,
+			"Signature":       repeatedLabelGood + "\n" + repeatedLabelBad,
+		},
+		want: "invalid bad_signature",
+	},
+	{
+		name: "repeated label in Signature-Input, one line, signed last", now: 1735689660,
+		method: "GET", url: "https://example.com/",
+		header: map[string]string{
+			"Signature-Agent": `sig1="https://signature-agent.test"`,
+			"Signature-Input": repeatedLabelOtherInput + ", " + repeatedLabelInput,
+			"Signature":       repeatedLabelGood,
+		},
+		want: "verified ",
+	},
+	{
+		name: "repeated label in Signature-Input, one line, signed first", now: 1735689660,
+		method: "GET", url: "https://example.com/",
+		header: map[string]string{
+			"Signature-Agent": `sig1="https://signature-agent.test"`,
+			"Signature-Input": repeatedLabelInput + ", " + repeatedLabelOtherInput,
+			"Signature":       repeatedLabelGood,
+		},
+		want: "invalid bad_signature",
+	},
+	{
+		name: "repeated label in Signature-Input, two lines, signed last", now: 1735689660,
+		method: "GET", url: "https://example.com/",
+		header: map[string]string{
+			"Signature-Agent": `sig1="https://signature-agent.test"`,
+			"Signature-Input": repeatedLabelOtherInput + "\n" + repeatedLabelInput,
+			"Signature":       repeatedLabelGood,
+		},
+		want: "verified ",
+	},
+	{
+		name: "repeated label in Signature-Input, two lines, signed first", now: 1735689660,
+		method: "GET", url: "https://example.com/",
+		header: map[string]string{
+			"Signature-Agent": `sig1="https://signature-agent.test"`,
+			"Signature-Input": repeatedLabelInput + "\n" + repeatedLabelOtherInput,
+			"Signature":       repeatedLabelGood,
+		},
+		want: "invalid bad_signature",
+	},
+}
+
+// The input and the good signature are those of ParallaxGrain NV-05, and the
+// bad signature is that of NV-06. The other input differs from the input only
+// in created, so the good signature does not match it.
+const (
+	repeatedLabelInput      = `sig1=("@authority" "signature-agent";key="sig1");created=1735689600;keyid="poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U";alg="ed25519";expires=4889289600;tag="web-bot-auth"`
+	repeatedLabelOtherInput = `sig1=("@authority" "signature-agent";key="sig1");created=1735689601;keyid="poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U";alg="ed25519";expires=4889289600;tag="web-bot-auth"`
+	repeatedLabelGood       = `sig1=:JE1yD+mpEKRsD1jC6gpbZXXFMoupdDH6EEwU1+QKgwDGXftEABdV3XbSANQzNQxU7UtgavuSgunABEfoHBxtDQ==:`
+	repeatedLabelBad        = `sig1=:tlN1YC7fkMH5W7SBtB/uwrm65jP8d1la9pAPxphRsBrR+dAYAEPF+BVvJpX8oIf7DJZrsAaq65Iil6YdKCuGDg==:`
+)
