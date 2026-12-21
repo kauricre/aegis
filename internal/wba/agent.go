@@ -195,30 +195,30 @@ func discoveryURL(value string) (*url.URL, error) {
 	return u, nil
 }
 
-// member returns the member a signature covers, and the key of the component
-// that covers it, empty for the bare component. It chooses as Cloudflare's
-// web-bot-auth crate 0.9.0 does (resolve_signature_agents). The covered
-// component's key names the member, never the signature label, because a
-// proxy may relabel the signature but not the signed member (protocol draft
-// Section 6.6.1). Only when several keys are covered does the one equal to
-// label win.
+// member returns the member a signature covers, and whether a keyed component
+// covers it and with which key. It chooses as Cloudflare's web-bot-auth crate
+// 0.9.0 does (resolve_signature_agents). The covered component's key names
+// the member, never the signature label, because a proxy may relabel the
+// signature but not the signed member (protocol draft Section 6.6.1). Only
+// when several keys are covered does the one equal to label win.
 //
 // A member the signature covers but must ignore is returned with Err set. The
 // error is ErrProfile when the signature covers no member of the header or
 // cannot be attributed to one.
-func (sa *SignatureAgent) member(label string, bare bool, keys []string) (AgentMember, string, error) {
-	var key string
+func (sa *SignatureAgent) member(label string, bare bool, keys []string) (m AgentMember, key string, keyed bool, err error) {
+	// keyed is kept apart from key, because a covered key="" names no member
+	// and must not count as the bare component.
 	switch {
 	case sa.Legacy && bare, len(keys) == 0:
 	case len(keys) == 1:
-		key = keys[0]
+		key, keyed = keys[0], true
 	case slices.Contains(keys, label):
-		key = label
+		key, keyed = label, true
 	default:
-		return AgentMember{}, "", fmt.Errorf("%w: signature must cover its own Signature-Agent member", ErrProfile)
+		return AgentMember{}, "", false, fmt.Errorf("%w: signature must cover its own Signature-Agent member", ErrProfile)
 	}
 
-	if key == "" {
+	if !keyed {
 		var kept []AgentMember
 		for _, m := range sa.Members {
 			if !errors.Is(m.Err, ErrSkippedAgentMember) {
@@ -227,25 +227,25 @@ func (sa *SignatureAgent) member(label string, bare bool, keys []string) (AgentM
 		}
 		switch len(kept) {
 		case 0:
-			return AgentMember{Err: fmt.Errorf("%w: every member", ErrSkippedAgentMember)}, "", nil
+			return AgentMember{Err: fmt.Errorf("%w: every member", ErrSkippedAgentMember)}, "", false, nil
 		case 1:
-			return kept[0], "", nil
+			return kept[0], "", false, nil
 		default:
 			// Cloudflare's crate hands every member to its caller. Aegis
 			// attributes a request to one key directory and does not guess
 			// which.
-			return AgentMember{}, "", fmt.Errorf("%w: signature-agent covered without a key names %d members", ErrProfile, len(kept))
+			return AgentMember{}, "", false, fmt.Errorf("%w: signature-agent covered without a key names %d members", ErrProfile, len(kept))
 		}
 	}
 
 	if sa.Legacy {
 		// Legacy members have no key, so a keyed component covers none.
-		return AgentMember{Err: fmt.Errorf("%w: legacy value covered with key %q", ErrInvalidAgentMember, key)}, key, nil
+		return AgentMember{Err: fmt.Errorf("%w: legacy value covered with key %q", ErrInvalidAgentMember, key)}, key, true, nil
 	}
 	for _, m := range sa.Members {
 		if m.Key == key {
-			return m, key, nil
+			return m, key, true, nil
 		}
 	}
-	return AgentMember{}, "", fmt.Errorf("%w: covered Signature-Agent member %q is missing", ErrProfile, key)
+	return AgentMember{}, "", false, fmt.Errorf("%w: covered Signature-Agent member %q is missing", ErrProfile, key)
 }

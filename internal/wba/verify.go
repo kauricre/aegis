@@ -393,21 +393,21 @@ func coveredComponents(sigInputs *httpsfv.Dictionary, label string) (covered, er
 }
 
 // signedMember returns the Signature-Agent member that the signature labelled
-// label covers, and the key of the component that covers it, empty for the
-// bare component. The member is nil when the request has no Signature-Agent.
-func signedMember(agent *SignatureAgent, label string, cov covered) (*AgentMember, string, error) {
+// label covers, and whether a keyed component covers it and with which key.
+// The member is nil when the request has no Signature-Agent.
+func signedMember(agent *SignatureAgent, label string, cov covered) (*AgentMember, string, bool, error) {
 	if agent == nil {
-		return nil, "", nil
+		return nil, "", false, nil
 	}
 	// Protocol draft Section 5.2.1 requires the member to be signed.
 	if !cov.agentCovered {
-		return nil, "", fmt.Errorf("%w: Signature-Agent is not covered", ErrProfile)
+		return nil, "", false, fmt.Errorf("%w: Signature-Agent is not covered", ErrProfile)
 	}
-	m, key, err := agent.member(label, cov.agentBare, cov.agentKeys)
+	m, key, keyed, err := agent.member(label, cov.agentBare, cov.agentKeys)
 	if err != nil {
-		return nil, "", err
+		return nil, "", false, err
 	}
-	return &m, key, nil
+	return &m, key, keyed, nil
 }
 
 func (v *Verifier) verifyOne(r *http.Request, sigInputs *httpsfv.Dictionary, agent *SignatureAgent, d *httpsign.MessageDetails) (*Result, *VerifyError) {
@@ -431,7 +431,7 @@ func (v *Verifier) verifyOne(r *http.Request, sigInputs *httpsfv.Dictionary, age
 	if !cov.authority && !cov.targetURI {
 		return nil, invalid(label, fmt.Errorf("%w: neither @authority nor @target-uri is covered", ErrProfile))
 	}
-	member, agentKey, err := signedMember(agent, label, cov)
+	member, agentKey, keyed, err := signedMember(agent, label, cov)
 	if err != nil {
 		return nil, invalid(label, err)
 	}
@@ -471,10 +471,10 @@ func (v *Verifier) verifyOne(r *http.Request, sigInputs *httpsfv.Dictionary, age
 		fields.AddHeader("@target-uri")
 	}
 	switch {
-	case member != nil && agentKey == "":
-		fields.AddHeader("signature-agent")
-	case member != nil:
+	case member != nil && keyed:
 		fields.AddDictHeader("signature-agent", agentKey)
+	case member != nil:
+		fields.AddHeader("signature-agent")
 	}
 
 	cfg := httpsign.NewVerifyConfig().
