@@ -61,17 +61,65 @@ func TestThumbprintMatchesSpec(t *testing.T) {
 	}
 }
 
+// test_importing_mldsa44_key_from_jwks in Cloudflare's web-bot-auth crate
+// 0.9.0 (src/keyring.rs), with the same key as the architecture vectors.
+func TestThumbprintMLDSA44(t *testing.T) {
+	t.Parallel()
+
+	const want = "XqS8KAWB0Sc42bmWeKxan98eQKcHS4DVOHGc_kr_68E"
+
+	pub := vectorPublicKey(t, mldsa44Vectors(t)[0].Key)
+	got, err := Thumbprint(pub)
+	if err != nil {
+		t.Fatalf("Thumbprint: %v", err)
+	}
+	if got != want {
+		t.Errorf("thumbprint: want %s, got %s", want, got)
+	}
+
+	k, err := NewKey(pub)
+	if err != nil {
+		t.Fatalf("NewKey: %v", err)
+	}
+	if k.ID != want || k.alg != "ml-dsa-44" {
+		t.Errorf("want %s with ml-dsa-44, got %s with %q", want, k.ID, k.alg)
+	}
+}
+
+// Without its own check, an AKP key with priv would still be refused, but
+// only as a key type verifierFunc does not know.
+func TestIsPrivateAKP(t *testing.T) {
+	t.Parallel()
+
+	k, err := jwk.ParseKey(mldsa44Vectors(t)[0].Key)
+	if err != nil {
+		t.Fatalf("jwk.ParseKey: %v", err)
+	}
+	if !isPrivate(k) {
+		t.Error("AKP key with priv is not private")
+	}
+	pub, err := k.PublicKey()
+	if err != nil {
+		t.Fatalf("PublicKey: %v", err)
+	}
+	if isPrivate(pub) {
+		t.Error("AKP public key is private")
+	}
+}
+
 func TestKnownTestKeys(t *testing.T) {
 	t.Parallel()
 
-	if len(knownTestKeys) != len(rfc9421TestKeys) {
-		t.Fatalf("want %d test key thumbprints, got %d", len(rfc9421TestKeys), len(knownTestKeys))
+	if want := len(rfc9421TestKeys) + len(jwkTestKeys); len(knownTestKeys) != want {
+		t.Fatalf("want %d test key thumbprints, got %d", want, len(knownTestKeys))
 	}
 
-	// These keyids are printed in httpsig-protocol-00 Appendix E.
+	// These keyids are printed in httpsig-protocol-00 Appendix E, and the
+	// ML-DSA-44 one in Appendix E.3 of the editor's copy.
 	for _, id := range []string{
 		"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U", // E.2, B.1.4
 		"oD0HwocPBSfpNy5W3bpJeyFGY_IQ_YpqxSjQ3Yd-CLA", // E.1, B.1.2
+		"XqS8KAWB0Sc42bmWeKxan98eQKcHS4DVOHGc_kr_68E", // E.3, RFC 9881 C.2
 	} {
 		if !IsTestKey(id) {
 			t.Errorf("%s is not recognized as a test key", id)
@@ -83,6 +131,15 @@ func TestParseDirectory(t *testing.T) {
 	t.Parallel()
 
 	manyKeys := "[" + strings.TrimSuffix(strings.Repeat(otherP256JWK+",", DefaultMaxKeys+1), ",") + "]"
+
+	var vectorKey struct {
+		Pub string `json:"pub"`
+	}
+	if err := json.Unmarshal(mldsa44Vectors(t)[0].Key, &vectorKey); err != nil {
+		t.Fatal(err)
+	}
+	// The vector's kid is a label and not the thumbprint, so it is left out.
+	testMLDSA44JWK := `{"kty":"AKP","alg":"ML-DSA-44","pub":"` + vectorKey.Pub + `"}`
 
 	for _, tt := range []struct {
 		name        string
@@ -152,6 +209,47 @@ func TestParseDirectory(t *testing.T) {
 		{
 			name:        "private RSA key",
 			input:       `{"keys":[` + jwkJSON(t, mustGenerateRSA(t, 2048)) + `]}`,
+			wantInvalid: 1,
+			wantErrIn:   ErrInvalidKey,
+		},
+		{
+			name:     "ML-DSA-44 key",
+			input:    `{"keys":[` + jwkJSON(t, mustGenerate(t, "mldsa44").Public()) + `]}`,
+			wantKeys: 1,
+		},
+		{
+			name:        "ML-DSA-44 test key",
+			input:       `{"keys":[` + testMLDSA44JWK + `]}`,
+			wantInvalid: 1,
+			wantErrIn:   ErrTestKey,
+		},
+		{
+			name:     "ML-DSA-44 test key allowed",
+			input:    `{"keys":[` + testMLDSA44JWK + `]}`,
+			opts:     DirectoryOptions{AllowTestKeys: true},
+			wantKeys: 1,
+		},
+		{
+			name:        "private ML-DSA-44 key",
+			input:       `{"keys":[` + jwkJSON(t, mustGenerate(t, "mldsa44")) + `]}`,
+			wantInvalid: 1,
+			wantErrIn:   ErrInvalidKey,
+		},
+		{
+			name:        "ML-DSA-65 key",
+			input:       `{"keys":[` + jwkJSON(t, mustGenerate(t, "mldsa65").Public()) + `]}`,
+			wantInvalid: 1,
+			wantErrIn:   ErrUnsupportedKey,
+		},
+		{
+			name:        "ML-DSA-87 key",
+			input:       `{"keys":[` + jwkJSON(t, mustGenerate(t, "mldsa87").Public()) + `]}`,
+			wantInvalid: 1,
+			wantErrIn:   ErrUnsupportedKey,
+		},
+		{
+			name:        "AKP key of another algorithm",
+			input:       `{"keys":[{"kty":"AKP","alg":"ML-KEM-768","pub":"` + vectorKey.Pub + `"}]}`,
 			wantInvalid: 1,
 			wantErrIn:   ErrInvalidKey,
 		},

@@ -6,11 +6,13 @@ import (
 	"context"
 	"crypto"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -163,6 +165,134 @@ func TestVerifyProtocolVectors(t *testing.T) {
 			}
 			if res.Label != "sig2" {
 				t.Errorf("label: want sig2, got %s", res.Label)
+			}
+		})
+	}
+}
+
+// architectureVector is one case of web_bot_auth_architecture_v2.json.
+type architectureVector struct {
+	Label          string          `json:"label"`
+	TargetURL      string          `json:"target_url"`
+	SignatureAgent *string         `json:"signature_agent"`
+	SignatureInput string          `json:"signature_input"`
+	Signature      string          `json:"signature"`
+	Key            json.RawMessage `json:"key"`
+	CreatedMs      int64           `json:"created_ms"`
+}
+
+// mldsa44Vectors returns the ML-DSA-44 cases of
+// web_bot_auth_architecture_v2.json.
+func mldsa44Vectors(t *testing.T) []architectureVector {
+	t.Helper()
+
+	data, err := os.ReadFile("../../testdata/cloudflare/web_bot_auth_architecture_v2.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all []architectureVector
+	if err := json.Unmarshal(data, &all); err != nil {
+		t.Fatal(err)
+	}
+	var cases []architectureVector
+	for _, c := range all {
+		var key struct {
+			Alg string `json:"alg"`
+		}
+		if err := json.Unmarshal(c.Key, &key); err != nil {
+			t.Fatal(err)
+		}
+		if key.Alg == "ML-DSA-44" {
+			cases = append(cases, c)
+		}
+	}
+	if len(cases) != 2 {
+		t.Fatalf("want 2 ML-DSA-44 vectors, got %d", len(cases))
+	}
+	return cases
+}
+
+// vectorPublicKey parses a vector's JWK and drops its private half, which
+// NewKey refuses.
+func vectorPublicKey(t *testing.T, raw json.RawMessage) jwk.Key {
+	t.Helper()
+
+	k, err := jwk.ParseKey(raw)
+	if err != nil {
+		t.Fatalf("jwk.ParseKey: %v", err)
+	}
+	pub, err := k.PublicKey()
+	if err != nil {
+		t.Fatalf("PublicKey: %v", err)
+	}
+	return pub
+}
+
+// The ML-DSA-44 half of test_mldsa44_and_dual_vectors in Cloudflare's
+// web-bot-auth crate 0.9.0 (src/lib.rs). The case without Signature-Agent
+// verifies with a static key, and the one with it through the directory.
+func TestVerifyMLDSA44Vectors(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range mldsa44Vectors(t) {
+		pub := vectorPublicKey(t, c.Key)
+		key, err := NewKey(pub)
+		if err != nil {
+			t.Fatalf("NewKey: %v", err)
+		}
+		raw, err := jwk.Export[any](pub)
+		if err != nil {
+			t.Fatalf("jwk.Export: %v", err)
+		}
+
+		v, err := NewVerifier(VerifierOptions{
+			Resolver:   mapResolver{dirs: map[string]*Directory{testAgentIdentifier: {Keys: []Key{key}}}},
+			StaticKeys: []crypto.PublicKey{raw},
+			// The vector key is RFC 9881's published ML-DSA-44 key.
+			AllowTestKeys: true,
+			// The vectors are valid for about a century so they do not age.
+			MaxValidity: 200 * 365 * 24 * time.Hour,
+			Now:         func() time.Time { return time.UnixMilli(c.CreatedMs) },
+		})
+		if err != nil {
+			t.Fatalf("NewVerifier: %v", err)
+		}
+
+		request := func(signature string) *http.Request {
+			r := httptest.NewRequest(http.MethodGet, c.TargetURL, nil)
+			if c.SignatureAgent != nil {
+				r.Header.Set(HeaderSignatureAgent, *c.SignatureAgent)
+			}
+			r.Header.Set("Signature-Input", c.SignatureInput)
+			r.Header.Set("Signature", signature)
+			return r
+		}
+
+		t.Run(c.Label, func(t *testing.T) {
+			t.Parallel()
+
+			res, err := v.Verify(request(c.Signature))
+			if err != nil {
+				t.Fatalf("Verify: %v", err)
+			}
+			if res.KeyID != key.ID {
+				t.Errorf("keyid: want %s, got %s", key.ID, res.KeyID)
+			}
+			switch {
+			case c.SignatureAgent == nil && res.Identifier != nil:
+				t.Errorf("identifier: want none, got %s", res.Identifier)
+			case c.SignatureAgent != nil && (res.Identifier == nil || res.Identifier.String() != testAgentIdentifier):
+				t.Errorf("identifier: want %s, got %v", testAgentIdentifier, res.Identifier)
+			}
+		})
+
+		t.Run(c.Label+" tampered", func(t *testing.T) {
+			t.Parallel()
+
+			tampered := strings.Replace(c.Signature, c.Label+"=:", c.Label+"=:AAAA", 1)
+			_, err := v.Verify(request(tampered))
+			if !errors.Is(err, ErrBadSignature) || OutcomeOf(err) != OutcomeInvalid {
+				t.Errorf("want invalid %v, got %v", ErrBadSignature, err)
 			}
 		})
 	}
@@ -904,6 +1034,13 @@ func TestNewVerifierRejectsTestKeys(t *testing.T) {
 	}
 	if _, err := NewVerifier(VerifierOptions{StaticKeys: []crypto.PublicKey{pub}, AllowTestKeys: true}); err != nil {
 		t.Errorf("AllowTestKeys: %v", err)
+	}
+	mldsaPub, err := jwk.Export[any](vectorPublicKey(t, mldsa44Vectors(t)[0].Key))
+	if err != nil {
+		t.Fatalf("jwk.Export: %v", err)
+	}
+	if _, err := NewVerifier(VerifierOptions{StaticKeys: []crypto.PublicKey{mldsaPub}}); !errors.Is(err, ErrTestKey) {
+		t.Errorf("ML-DSA-44: want %v, got %v", ErrTestKey, err)
 	}
 	if _, err := NewVerifier(VerifierOptions{RequireNonce: true}); err == nil {
 		t.Error("RequireNonce without NonceStore was accepted")

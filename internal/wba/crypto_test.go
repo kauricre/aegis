@@ -7,6 +7,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"errors"
@@ -38,6 +39,12 @@ func mustGenerate(t *testing.T, name string) crypto.Signer {
 		k, err = rsa.GenerateKey(rand.Reader, 2048)
 	case "rsa1024":
 		k, err = rsa.GenerateKey(rand.Reader, 1024)
+	case "mldsa44":
+		k, err = mldsa.GenerateKey(mldsa.MLDSA44())
+	case "mldsa65":
+		k, err = mldsa.GenerateKey(mldsa.MLDSA65())
+	case "mldsa87":
+		k, err = mldsa.GenerateKey(mldsa.MLDSA87())
 	default:
 		t.Fatalf("unknown key type %q", name)
 	}
