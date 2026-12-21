@@ -778,6 +778,8 @@ func TestParseSignatureDictionary(t *testing.T) {
 		{name: "escaped backslash before the closing quote", lines: []string{`sig1=("@authority");nonce="a\\", sig2=:AA==:`}, members: 2},
 		{name: "comma in a component parameter", lines: []string{`sig1=("signature-agent";key="a, sig1=b" "@authority"), sig2=:AA==:`}, members: 2},
 		{name: "comma in a display string", lines: []string{`sig1=("@authority");x=%"a, sig1=b"`}, members: 1},
+		{name: "label repeated after a display string that ends in a backslash", lines: []string{`sig1=("@authority");x=%"a\", sig1=("@authority")`}, err: true},
+		{name: "display string that ends in a backslash before a quoted comma", lines: []string{`x=%"a\", y="b, c, d"`}, members: 2},
 		{name: "byte sequences", lines: []string{"sig1=:AA==:, sig2=:AA==:"}, members: 2},
 		{name: "label repeated after a quoted comma", lines: []string{`sig1=("@authority");nonce="a, b", sig1=:AA==:`}, err: true},
 	} {
