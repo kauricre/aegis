@@ -151,6 +151,10 @@ Reason codes: `no_signature`, `malformed`, `insecure_transport`, `profile`,
 `too_many_signatures`, and `other` for an error this version of Aegis does not
 know.
 
+Besides signature headers that do not parse, `malformed` covers a signature
+label that appears twice in `Signature-Input` or in `Signature`, on one line or
+across lines, and a signature that covers the same component twice.
+
 To route one agent, match the full URL of its key directory:
 
 ```caddyfile
