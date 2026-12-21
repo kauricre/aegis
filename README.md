@@ -62,10 +62,11 @@ server in front of Caddy that ends HTTPS, see
 
 `verified` says which agent signed a request, not that the agent is one to
 trust: anyone who serves a key directory over HTTPS can sign requests that get
-`verified`. Grant access by `{web_bot_auth.agent}`, as here. Route on
-`verified` alone, as `require` does, only where any agent may have access, or
-where [`allowed_hosts`](#settings) limits discovery to the hosts of agents you
-trust.
+`verified`. Grant access by the full `{web_bot_auth.agent}`, as here. Route on
+`verified` alone, as `require` does, only where any agent may have access.
+[`allowed_hosts`](#settings) limits the hosts Aegis downloads key directories
+from, but a key directory at any URL on a listed host counts, so it does not
+pin an agent.
 
 ## Check the setup
 
@@ -214,14 +215,11 @@ several covered members none of which is named like the label, and a bare
 A member with a parameter, such as `;type=cimd`, is ignored, so a signature
 that covers it gets `unverified` with reason `key_unknown`. So does a URL with
 a user name or a fragment, and the single-string form covered as
-`"signature-agent";key=...`. A header that does not parse, is empty, or has a
-member without a parameter that is not an `https` URL with a host gets
-`invalid` with reason `malformed`.
+`"signature-agent";key=...`. A header that does not parse, is empty, has a
+member that is not a String, or has a member without a parameter that is not
+an `https` URL with a host gets `invalid` with reason `malformed`.
 
-Each distinct value is a separate entry of the key directory cache, so one
-host can take several of the `max_cache_entries`, one per URL its agents send.
-A value without a path counts as one lookup for `max_concurrent_fetches`, also
-when it downloads twice.
+What each value costs in downloads is under [Settings](#settings).
 
 ## Modes
 
@@ -269,9 +267,11 @@ example.com {
 ```
 
 `require` lets every `verified` request through, whichever agent signed it. To
-let only some agents through, set [`allowed_hosts`](#settings) in that
-`web_bot_auth`: requests from agents on other hosts then get `unverified` and
-the challenge.
+let only some agents through, route on the full `{web_bot_auth.agent}` of each,
+as in [Minimal Caddyfile](#minimal-caddyfile), and refuse the others.
+[`allowed_hosts`](#settings) in that `web_bot_auth` gives requests from agents
+on other hosts `unverified` and the challenge, but lets through an agent that
+names a key directory at any URL on a listed host.
 
 Blocked requests go through Caddy's error handling, so `handle_errors` can
 change the response, and the `{web_bot_auth.*}` placeholders are set there.
@@ -347,7 +347,7 @@ web_bot_auth {
 
 | Setting | What it sets | Default (samesame v1.0.0) |
 |---|---|---|
-| `allowed_hosts` | the only hosts whose key directories are downloaded | any host |
+| `allowed_hosts` | the only hosts that key directories are downloaded from, at any URL on them | any host |
 | `fetch_timeout` | how long one key directory download may take | `5s` |
 | `max_directory_size` | the largest key directory accepted, after decompression | `64KiB`; Aegis also accepts at most 32 keys |
 | `ttl` | how long a downloaded key directory stays fresh when its response sets no cache lifetime | `1h`; a response with `no-store` or `no-cache` stays fresh for `min_ttl` |
@@ -401,14 +401,31 @@ Discovery is open by default: Aegis downloads the key directory of any agent
 that signs a request. Aegis downloads only over HTTPS, follows no
 redirects, and connects only to public addresses; no setting changes that.
 Anyone who serves a key directory from a public HTTPS host can therefore sign
-requests that get `verified`. To trust only some agents, match
-`{web_bot_auth.agent}` in routes or set `allowed_hosts`.
+requests that get `verified`. To trust only some agents, match the full
+`{web_bot_auth.agent}` in routes.
+
+Each distinct key URL that agents name costs a download. Aegis caches each
+`Signature-Agent` value it has looked up as an entry of its own, so the same
+value is downloaded again only once its key directory goes stale or, after a
+failure, once the wait that `negative_ttl` sets has passed, and two values
+that differ in path or query are downloaded separately. A value that names
+only an origin can cost two downloads, of the well-known URL and then of the
+origin itself, and its well-known URL is downloaded once for each query such a
+value carries. One host can therefore receive as many downloads as distinct
+URLs are named on it. In all, at most `max_concurrent_fetches` downloads run
+at once and at most `max_cache_entries` values are cached; when the cache is
+full, each new value pushes out another, preferring one that is stale and not
+waiting after a failure. `allowed_hosts` is the setting that limits which
+hosts Aegis contacts.
 
 `allowed_hosts` limits discovery to the listed hosts. A correctly signed
 request from an agent on any other host gets `unverified` with reason
-`discovery_failed`, and Aegis never downloads that agent's key directory.
-Write each host of the agent's `Signature-Agent` value in lowercase, with the
-port only when it is not 443.
+`discovery_failed`, and Aegis never contacts that host. On a listed host, a
+key directory at any URL counts, because an agent may name any URL as its key
+directory, also a path where the host's users publish files: `allowed_hosts
+chatgpt.com` admits more than ChatGPT's agent. To pin an agent, match its full
+`{web_bot_auth.agent}` in routes. Write each host of the agent's
+`Signature-Agent` value in lowercase, with the port only when it is not 443.
 
 ```caddyfile
 web_bot_auth {
