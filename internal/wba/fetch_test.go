@@ -25,6 +25,12 @@ import (
 	"github.com/TecharoHQ/samesame"
 )
 
+// resolve runs the lookup that fetches only u.
+func resolve(ctx context.Context, f *Fetcher, u *url.URL) (*Directory, error) {
+	dir, _, err := f.Resolve(ctx, Lookup{URLs: []*url.URL{u}})
+	return dir, err
+}
+
 // testDirectoryServer serves a switchable handler over TLS and counts
 // requests.
 type testDirectoryServer struct {
@@ -148,7 +154,7 @@ func TestFetcherCaching(t *testing.T) {
 
 	resolveHas := func(wantID string) {
 		t.Helper()
-		dir, err := f.Resolve(ctx, id)
+		dir, err := resolve(ctx, f, id)
 		if err != nil {
 			t.Fatalf("Resolve: %v", err)
 		}
@@ -194,9 +200,106 @@ func TestFetcherCaching(t *testing.T) {
 	srv.set(mustDirectoryHandler(t, next))
 	resolveHas(nextID)
 	wantHits(4)
-	dir, _ := f.Resolve(ctx, id)
+	dir, _ := resolve(ctx, f, id)
 	if _, ok := dir.Key(keyID, *now.Load()); ok {
 		t.Error("rotated-out key is still served")
+	}
+}
+
+// An origin's lookup asks the well-known path, then the origin itself after a
+// 404. The cache holds the outcome of both requests under the lookup, so a
+// fresh lookup asks neither again, and a failed one keeps the directory and
+// identifier it had.
+func TestFetcherTwoStepLookup(t *testing.T) {
+	t.Parallel()
+
+	key := mustGenerate(t, "ed25519")
+	keyID := mustThumbprint(t, key.Public())
+	jwks := jwkSetHandler(t, key, "application/jwk-set+json")
+	var wellKnown atomic.Pointer[http.Handler]
+	notFound := http.Handler(http.NotFoundHandler())
+	wellKnown.Store(&notFound)
+	srv := newTestDirectoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == WellKnownPath {
+			(*wellKnown.Load()).ServeHTTP(w, r)
+			return
+		}
+		jwks.ServeHTTP(w, r)
+	}))
+	var now atomic.Pointer[time.Time]
+	start := time.Now()
+	now.Store(&start)
+	advance := func(d time.Duration) {
+		n := now.Load().Add(d)
+		now.Store(&n)
+	}
+	f := fetcherFor(t, srv, FetcherOptions{}, &now)
+
+	origin, err := url.Parse(srv.srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lookup := Lookup{URLs: []*url.URL{{Scheme: "https", Host: origin.Host, Path: WellKnownPath}, origin}}
+	resolveFrom := func(wantID string, wantHits int64) {
+		t.Helper()
+		dir, id, err := f.Resolve(context.Background(), lookup)
+		if err != nil {
+			t.Fatalf("Resolve: %v", err)
+		}
+		if _, ok := dir.Key(keyID, *now.Load()); !ok {
+			t.Errorf("directory does not have %s: %+v", keyID, dir.Keys)
+		}
+		if id.String() != wantID {
+			t.Errorf("identifier: want %s, got %s", wantID, id)
+		}
+		if got := srv.hits.Load(); got != wantHits {
+			t.Fatalf("want %d requests, got %d", wantHits, got)
+		}
+	}
+
+	resolveFrom(srv.srv.URL, 2)
+	resolveFrom(srv.srv.URL, 2)
+
+	// Stale, and the well-known path now fails with 500, which is no reason
+	// to ask the origin. The directory and identifier from before stay.
+	advance(2 * time.Hour)
+	failing := http.Handler(status(http.StatusInternalServerError))
+	wellKnown.Store(&failing)
+	resolveFrom(srv.srv.URL, 3)
+	resolveFrom(srv.srv.URL, 3)
+
+	// Once the well-known directory exists, it replaces the origin's.
+	advance(MaxNegativeTTL + time.Second)
+	directory := mustDirectoryHandler(t, key)
+	wellKnown.Store(&directory)
+	resolveFrom(srv.srv.URL+WellKnownPath, 4)
+}
+
+// Away from the well-known path, a JWK Set needs no particular media type and
+// its kids are labels, so a key whose kid is not its thumbprint is kept.
+func TestFetcherJWKSetURL(t *testing.T) {
+	t.Parallel()
+
+	key := mustGenerate(t, "ed25519")
+	srv := newTestDirectoryServer(t, jwkSetHandler(t, key, "text/plain"))
+	f := fetcherFor(t, srv, FetcherOptions{}, nil)
+	u, err := url.Parse(srv.srv.URL + "/keys/jwks.json?v=2")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir, id, err := f.Resolve(context.Background(), Lookup{URLs: []*url.URL{u}})
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if _, ok := dir.Key(mustThumbprint(t, key.Public()), time.Now()); !ok {
+		t.Errorf("key with an operator kid was dropped: %v", dir.Invalid)
+	}
+	if want := srv.srv.URL + "/keys/jwks.json"; id.String() != want {
+		t.Errorf("identifier: want %s, got %s", want, id)
+	}
+	if got := srv.lastRequest().URL.RequestURI(); got != "/keys/jwks.json?v=2" {
+		t.Errorf("request: want /keys/jwks.json?v=2, got %s", got)
 	}
 }
 
@@ -212,7 +315,7 @@ func TestFetcherNegativeCache(t *testing.T) {
 	id := srv.identifier(t)
 
 	for range 3 {
-		if _, err := f.Resolve(context.Background(), id); !errors.Is(err, ErrFetchFailed) {
+		if _, err := resolve(context.Background(), f, id); !errors.Is(err, ErrFetchFailed) {
 			t.Fatalf("want %v, got %v", ErrFetchFailed, err)
 		}
 	}
@@ -223,7 +326,7 @@ func TestFetcherNegativeCache(t *testing.T) {
 	later := start.Add(MaxNegativeTTL + time.Second)
 	now.Store(&later)
 	srv.set(mustDirectoryHandler(t, mustGenerate(t, "ed25519")))
-	if _, err := f.Resolve(context.Background(), id); err != nil {
+	if _, err := resolve(context.Background(), f, id); err != nil {
 		t.Fatalf("after backoff: %v", err)
 	}
 }
@@ -296,7 +399,7 @@ func TestFetcherFailures(t *testing.T) {
 			srv := newTestDirectoryServer(t, tt.handler)
 			f := fetcherFor(t, srv, tt.opts, nil)
 
-			_, err := f.Resolve(context.Background(), srv.identifier(t))
+			_, err := resolve(context.Background(), f, srv.identifier(t))
 			if !errors.Is(err, tt.err) {
 				t.Logf("want: %v", tt.err)
 				t.Logf("got:  %v", err)
@@ -347,7 +450,7 @@ func TestFetcherRefusals(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = NewFetcher(tt.opts).Resolve(context.Background(), u)
+			_, err = resolve(context.Background(), NewFetcher(tt.opts), u)
 			if !errors.Is(err, tt.err) {
 				t.Logf("want: %v", tt.err)
 				t.Logf("got:  %v", err)
@@ -414,7 +517,7 @@ func TestFetcherVerifyDirectorySignatures(t *testing.T) {
 			srv := newTestDirectoryServer(t, tt.handler)
 			f := fetcherFor(t, srv, FetcherOptions{VerifyDirectorySignatures: true}, nil)
 
-			dir, err := f.Resolve(context.Background(), srv.identifier(t))
+			dir, err := resolve(context.Background(), f, srv.identifier(t))
 			if err != nil {
 				t.Fatalf("Resolve: %v", err)
 			}
@@ -503,7 +606,7 @@ func TestFetcherCoalescesConcurrentFetches(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 16 {
 		wg.Go(func() {
-			if _, err := f.Resolve(context.Background(), id); err != nil {
+			if _, err := resolve(context.Background(), f, id); err != nil {
 				t.Error(err)
 			}
 		})
@@ -624,7 +727,7 @@ func TestFetcherCallerCancellation(t *testing.T) {
 	defer cancel()
 
 	start := time.Now()
-	if _, err := f.Resolve(ctx, id); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := resolve(ctx, f, id); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("want %v, got %v", context.DeadlineExceeded, err)
 	}
 	if waited := time.Since(start); waited > time.Second {
@@ -635,7 +738,7 @@ func TestFetcherCallerCancellation(t *testing.T) {
 	close(release)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		dir, err := f.Resolve(context.Background(), id)
+		dir, err := resolve(context.Background(), f, id)
 		if err == nil && len(dir.Keys) == 1 {
 			break
 		}
@@ -670,7 +773,7 @@ func TestFetcherConcurrencyLimit(t *testing.T) {
 		MaxConcurrentFetches:  1,
 	})
 
-	go func() { _, _ = f.Resolve(context.Background(), slow.identifier(t)) }()
+	go func() { _, _ = resolve(context.Background(), f, slow.identifier(t)) }()
 	for slow.hits.Load() == 0 {
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -678,7 +781,7 @@ func TestFetcherConcurrencyLimit(t *testing.T) {
 	// The only slot is taken, so another origin's fetch must wait.
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	if _, err := f.Resolve(ctx, fast.identifier(t)); err == nil {
+	if _, err := resolve(ctx, f, fast.identifier(t)); err == nil {
 		t.Fatal("fetch ran while the only slot was taken")
 	}
 	if got := fast.hits.Load(); got != 0 {
@@ -710,7 +813,7 @@ func TestFetcherDirectorySignatureExpiryUsesClock(t *testing.T) {
 			now.Store(&n)
 
 			f := fetcherFor(t, srv, FetcherOptions{VerifyDirectorySignatures: true}, &now)
-			dir, err := f.Resolve(context.Background(), srv.identifier(t))
+			dir, err := resolve(context.Background(), f, srv.identifier(t))
 			if err != nil {
 				t.Fatalf("Resolve: %v", err)
 			}
@@ -736,7 +839,7 @@ func TestFetcherLargeSignedDirectory(t *testing.T) {
 	srv := newTestDirectoryServer(t, mustDirectoryHandler(t, keys...))
 	f := fetcherFor(t, srv, FetcherOptions{VerifyDirectorySignatures: true}, nil)
 
-	dir, err := f.Resolve(context.Background(), srv.identifier(t))
+	dir, err := resolve(context.Background(), f, srv.identifier(t))
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}

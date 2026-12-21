@@ -34,21 +34,24 @@ aOT9v6d+nb4bnNkQVklLQ3fVAvJm+xdDOp9LCNCN48V2pnDOkFV6+U9nV5oyc6XI
 
 const testAgentIdentifier = "https://signature-agent.test/.well-known/http-message-signatures-directory"
 
-// mapResolver resolves identifiers from a fixed map.
+// mapResolver resolves lookups from a fixed map of directories by URL. A URL
+// missing from the map counts as a 404, so the lookup moves on to its next
+// URL.
 type mapResolver struct {
 	dirs map[string]*Directory
 	err  error
 }
 
-func (m mapResolver) Resolve(_ context.Context, id *url.URL) (*Directory, error) {
+func (m mapResolver) Resolve(_ context.Context, l Lookup) (*Directory, *url.URL, error) {
 	if m.err != nil {
-		return nil, m.err
+		return nil, nil, m.err
 	}
-	d, ok := m.dirs[id.String()]
-	if !ok {
-		return nil, errors.New("no such directory")
+	for _, u := range l.URLs {
+		if d, ok := m.dirs[u.String()]; ok {
+			return d, IdentifierOf(u), nil
+		}
 	}
-	return d, nil
+	return nil, nil, errors.New("no such directory")
 }
 
 func directoryOf(t *testing.T, pubs ...crypto.PublicKey) *Directory {
@@ -455,12 +458,25 @@ func TestVerify(t *testing.T) {
 			err:         ErrProfile,
 		},
 		{
-			name: "Signature-Agent not covered and no static key",
-			opts: VerifierOptions{Resolver: good},
+			// Protocol draft Section 5.2.1 requires a present Signature-Agent
+			// to be covered.
+			name: "Signature-Agent not covered",
+			opts: VerifierOptions{Resolver: good, StaticKeys: []crypto.PublicKey{key.Public()}},
 			request: func(t *testing.T) *http.Request {
 				r := sign(t, samesame.SignerOptions{})
 				r.Header.Del("Signature-Input")
 				r.Header.Del("Signature")
+				signCustom(t, r, key, "sig1", profile(), httpsign.NewFields().AddHeader("@authority"))
+				return r
+			},
+			wantOutcome: OutcomeInvalid,
+			err:         ErrProfile,
+		},
+		{
+			name: "no Signature-Agent and no static key",
+			opts: VerifierOptions{Resolver: good},
+			request: func(t *testing.T) *http.Request {
+				r := httptest.NewRequest(http.MethodGet, "https://example.com/", nil)
 				signCustom(t, r, key, "sig1", profile(), httpsign.NewFields().AddHeader("@authority"))
 				return r
 			},
@@ -822,8 +838,9 @@ func TestCoveredComponentsIdentity(t *testing.T) {
 		{`"@authority" "x";key="a" "x";key="b"`, nil},
 		{`"@authority" "x";req;tr "x";tr;req`, nil},
 		{`"@authority" "@query-param";name="a" "@query-param";name="b"`, nil},
-		// wba does not choose between two covered Signature-Agent members.
-		{`"@authority" "signature-agent";key="a" "signature-agent";key="b"`, ErrProfile},
+		// Two covered Signature-Agent members are told apart by the label,
+		// in signedMember.
+		{`"@authority" "signature-agent";key="a" "signature-agent";key="b"`, nil},
 	} {
 		t.Run(tt.components, func(t *testing.T) {
 			t.Parallel()

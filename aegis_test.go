@@ -3,7 +3,9 @@ package aegis
 import (
 	"cmp"
 	"crypto"
+	"crypto/ed25519"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +30,7 @@ import (
 	"github.com/caddyserver/caddy/v2/caddyconfig"
 	"github.com/caddyserver/caddy/v2/caddyconfig/caddyfile"
 	"github.com/kauricre/aegis/internal/wba"
+	"github.com/yaronf/httpsign"
 )
 
 func TestRouteByOutcome(t *testing.T) {
@@ -194,7 +197,7 @@ func TestRepeatedLabel(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		mode               string
+		mode             string
 		signed, repeated string
 	}{
 		{"observe", "200 verified ", "200 invalid malformed"},
@@ -274,6 +277,82 @@ func TestRouteByAgent(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := s.send(t, tc.req); got != tc.want {
+				t.Errorf("response = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestSignatureAgentForms checks the agent that a request is attributed to
+// when its Signature-Agent names the agent's key directory by its well-known
+// URL, by a JWK Set URL of the agent's own, or by the agent's origin in the
+// legacy form that ChatGPT sends.
+func TestSignatureAgentForms(t *testing.T) {
+	key, err := samesame.GenerateKey(samesame.AlgEd25519)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(nil)
+	origin := "https://" + srv.Listener.Addr().String()
+	directory, err := samesame.NewDirectoryHandler([]crypto.Signer{key}, samesame.DirectoryHandlerOptions{
+		Authorities: []string{srv.Listener.Addr().String()},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Away from the well-known path, a kid is the operator's label.
+	jwks := fmt.Sprintf(`{"keys":[{"kid":"operator-label","kty":"OKP","crv":"Ed25519","x":%q}]}`,
+		base64.RawURLEncoding.EncodeToString(key.Public().(ed25519.PublicKey)))
+	mux := http.NewServeMux()
+	mux.Handle(samesame.WellKnownPath, directory)
+	mux.HandleFunc("/jwks.json", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/jwk-set+json")
+		_, _ = io.WriteString(w, jwks)
+	})
+	srv.Config.Handler = mux
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	agent, err := samesame.NewSigner(key, samesame.SignerOptions{AgentOrigin: origin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyID := agent.KeyID()
+
+	s := serve(t, `
+	web_bot_auth
+	respond "{web_bot_auth.outcome} {web_bot_auth.reason} {web_bot_auth.agent}"`)
+
+	for _, tc := range []struct {
+		name, label, agent string
+		key                string // the key of the covered signature-agent component, empty for the bare one
+		want               string
+	}{
+		{"well-known URL", "sig", `sig="` + origin + samesame.WellKnownPath + `"`, "sig", "verified  " + origin + samesame.WellKnownPath},
+		{"JWK Set URL", "sig1", `sig1="` + origin + `/jwks.json"`, "sig1", "verified  " + origin + "/jwks.json"},
+		{"legacy origin", "sig1", `"` + origin + `"`, "", "verified  " + origin + samesame.WellKnownPath},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := get(t, s.url)
+			r.Header.Set("Signature-Agent", tc.agent)
+			fields := httpsign.NewFields().AddHeader("@authority")
+			if tc.key == "" {
+				fields.AddHeader("signature-agent")
+			} else {
+				fields.AddDictHeader("signature-agent", tc.key)
+			}
+			cfg := httpsign.NewSignConfig().SetTag(samesame.TagWebBotAuth).SetKeyID(keyID).SetExpiresAfter(60)
+			signer, err := httpsign.NewEd25519Signer(key.(ed25519.PrivateKey), cfg, *fields)
+			if err != nil {
+				t.Fatal(err)
+			}
+			input, sig, err := httpsign.SignRequest(tc.label, *signer, r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.Header.Set("Signature-Input", input)
+			r.Header.Set("Signature", sig)
+
+			if got := s.send(t, r); got != tc.want {
 				t.Errorf("response = %q, want %q", got, tc.want)
 			}
 		})
@@ -1428,8 +1507,11 @@ func TestReplacedKeyStopsVerifyingWhileDownloadSlotIsBusy(t *testing.T) {
 func holdDownloadSlot(t *testing.T, s site, agent testAgent) (release func()) {
 	t.Helper()
 	started, unblock := make(chan struct{}), make(chan struct{})
+	// The 404 makes the lookup also ask for the origin itself, which reaches
+	// this handler a second time.
+	start := sync.OnceFunc(func() { close(started) })
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		close(started)
+		start()
 		<-unblock
 		http.NotFound(w, r)
 	}))
