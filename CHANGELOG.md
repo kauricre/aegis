@@ -16,6 +16,7 @@ section for that version. Merging the pull request tags the release.
 ### Changed
 
 - Aegis checks signatures with its own copy of samesame v1.0.0's verification code, in `internal/wba`, instead of importing samesame; every request gets the same outcome and reason as before.
+- A request that repeats a signature label in `Signature-Input` or `Signature`, on one line or across lines, or whose signature covers the same component twice, now gets `invalid` with reason `malformed`, so `enforce` and `require` block it with `400`; Aegis used to check only the last instance of a repeated label and accepted a repeated component. If the access log shows `malformed` for an agent that verified before, that agent has to fix its signatures.
 
 ### Deprecated
 
