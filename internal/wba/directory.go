@@ -119,10 +119,18 @@ type Directory struct {
 	Invalid []error
 }
 
-// ParseDirectory parses a JWKS key directory. It fails only when the document
-// as a whole is malformed or too large; bad individual keys are dropped and
-// recorded in Directory.Invalid.
+// ParseDirectory parses a JWKS key directory served at the well-known path. It
+// fails only when the document as a whole is malformed or too large. Bad
+// individual keys are dropped and recorded in Directory.Invalid.
 func ParseDirectory(data []byte, opts DirectoryOptions) (*Directory, error) {
+	return parseDirectory(data, opts, true)
+}
+
+// parseDirectory parses a JWK Set as ParseDirectory does. Protocol draft
+// Section 5.5 makes a kid the key thumbprint only at the well-known path.
+// Elsewhere a kid is an operator's label, so it is ignored and keys are
+// matched by thumbprint.
+func parseDirectory(data []byte, opts DirectoryOptions, wellKnown bool) (*Directory, error) {
 	var doc struct {
 		Keys []json.RawMessage `json:"keys"`
 	}
@@ -143,7 +151,7 @@ func ParseDirectory(data []byte, opts DirectoryOptions) (*Directory, error) {
 
 	var result Directory
 	for i, raw := range doc.Keys {
-		key, err := parseDirectoryKey(raw, opts)
+		key, err := parseDirectoryKey(raw, opts, wellKnown)
 		if err != nil {
 			result.Invalid = append(result.Invalid, fmt.Errorf("key %d: %w", i, err))
 			continue
@@ -154,7 +162,7 @@ func ParseDirectory(data []byte, opts DirectoryOptions) (*Directory, error) {
 	return &result, nil
 }
 
-func parseDirectoryKey(raw json.RawMessage, opts DirectoryOptions) (Key, error) {
+func parseDirectoryKey(raw json.RawMessage, opts DirectoryOptions, wellKnown bool) (Key, error) {
 	var meta struct {
 		Kid *string  `json:"kid"`
 		Use *string  `json:"use"`
@@ -181,7 +189,7 @@ func parseDirectoryKey(raw json.RawMessage, opts DirectoryOptions) (Key, error) 
 
 	// Protocol draft Section 5.5: a kid in a well-known directory MUST be the
 	// thumbprint.
-	if meta.Kid != nil && *meta.Kid != id {
+	if wellKnown && meta.Kid != nil && *meta.Kid != id {
 		return Key{}, fmt.Errorf("%w: kid %q is not the key thumbprint %q", ErrInvalidKey, *meta.Kid, id)
 	}
 

@@ -235,18 +235,20 @@ func (h *Handler) Cleanup() error {
 // straight to the fetcher, as before. Any other lookup waits for one of
 // max_concurrent_fetches slots of its own, but only while a request waits
 // for it, and keeps the slot until the fetcher answers it, so at most that
-// many of these lookups are in the fetcher at once.
+// many of these lookups are in the fetcher at once. The slot covers every
+// download of the lookup, also the second one when an agent's well-known
+// key directory is absent.
 type keyResolver struct {
 	fetcher *wba.Fetcher
 	slots   chan struct{}
 
 	mu sync.Mutex
-	// The URLs of the key directories that the fetcher has returned, at most
-	// maxKnown of them. The fetcher keeps a directory until it evicts it to
-	// make room, also while downloads of it fail.
+	// The keys of the lookups whose key directory the fetcher has returned,
+	// at most maxKnown of them. The fetcher keeps a directory until it evicts
+	// it to make room, also while downloads of it fail.
 	known    map[string]bool
 	maxKnown int
-	// The lookups of other key directories, by URL.
+	// The other lookups, by key.
 	lookups map[string]*lookup
 }
 
@@ -256,8 +258,9 @@ type lookup struct {
 	waiters   int           // the requests that wait for it
 	started   bool          // whether it has a slot and is in the fetcher
 	abandoned chan struct{} // closed when the last request leaves before it starts
-	done      chan struct{} // closed once dir and err are set
+	done      chan struct{} // closed once dir, id and err are set
 	dir       *wba.Directory
+	id        *url.URL
 	err       error
 }
 
@@ -280,8 +283,8 @@ func newKeyResolver(opts wba.FetcherOptions) *keyResolver {
 	}
 }
 
-func (r *keyResolver) Resolve(ctx context.Context, identifier *url.URL) (*wba.Directory, error) {
-	key := identifier.String()
+func (r *keyResolver) Resolve(ctx context.Context, where wba.Lookup) (*wba.Directory, *url.URL, error) {
+	key := where.Key()
 	r.mu.Lock()
 	if r.known[key] {
 		r.mu.Unlock()
@@ -291,20 +294,20 @@ func (r *keyResolver) Resolve(ctx context.Context, identifier *url.URL) (*wba.Di
 		fctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		defer context.AfterFunc(ctx, cancel)()
-		return r.fetcher.Resolve(fctx, identifier)
+		return r.fetcher.Resolve(fctx, where)
 	}
 	l := r.lookups[key]
 	if l == nil {
 		l = &lookup{abandoned: make(chan struct{}), done: make(chan struct{})}
 		r.lookups[key] = l
-		go r.run(key, identifier, l)
+		go r.run(key, where, l)
 	}
 	l.waiters++
 	r.mu.Unlock()
 
 	select {
 	case <-l.done:
-		return l.dir, l.err
+		return l.dir, l.id, l.err
 	case <-ctx.Done():
 		r.mu.Lock()
 		l.waiters--
@@ -313,13 +316,13 @@ func (r *keyResolver) Resolve(ctx context.Context, identifier *url.URL) (*wba.Di
 			close(l.abandoned)
 		}
 		r.mu.Unlock()
-		return nil, fmt.Errorf("%w: %w", wba.ErrFetchFailed, ctx.Err())
+		return nil, nil, fmt.Errorf("%w: %w", wba.ErrFetchFailed, ctx.Err())
 	}
 }
 
 // run hands l to the fetcher once it gets a slot, unless no request waits for
 // it by then.
-func (r *keyResolver) run(key string, identifier *url.URL, l *lookup) {
+func (r *keyResolver) run(key string, where wba.Lookup, l *lookup) {
 	select {
 	case r.slots <- struct{}{}:
 	case <-l.abandoned:
@@ -335,7 +338,7 @@ func (r *keyResolver) run(key string, identifier *url.URL, l *lookup) {
 	l.started = true
 	r.mu.Unlock()
 
-	l.dir, l.err = r.fetcher.Resolve(context.Background(), identifier)
+	l.dir, l.id, l.err = r.fetcher.Resolve(context.Background(), where)
 	<-r.slots
 
 	r.mu.Lock()

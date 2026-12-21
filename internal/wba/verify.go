@@ -32,10 +32,35 @@ const (
 	DefaultMaxSignatures = 4
 )
 
-// KeyResolver resolves a Signature-Agent identifier to its key directory.
-// Fetcher implements it.
+// Lookup is how the key directory of a Signature-Agent member is found. The
+// URLs are fetched in order, and each one after the first only when the one
+// before it answered 404 or 410.
+type Lookup struct {
+	URLs []*url.URL
+}
+
+// Key identifies the lookup, for caching and coalescing it.
+func (l Lookup) Key() string {
+	urls := make([]string, len(l.URLs))
+	for i, u := range l.URLs {
+		urls[i] = u.String()
+	}
+	// A URL's string holds no space.
+	return strings.Join(urls, " ")
+}
+
+// IdentifierOf returns the identifier of a key directory fetched from u,
+// which is u without its query (protocol draft Section 5.5).
+func IdentifierOf(u *url.URL) *url.URL {
+	id := *u
+	id.RawQuery, id.ForceQuery = "", false
+	return &id
+}
+
+// KeyResolver finds the key directory of a Signature-Agent member and returns
+// it with the identifier of the URL it came from. Fetcher implements it.
 type KeyResolver interface {
-	Resolve(ctx context.Context, identifier *url.URL) (*Directory, error)
+	Resolve(ctx context.Context, lookup Lookup) (*Directory, *url.URL, error)
 }
 
 // VerifierOptions configures a Verifier.
@@ -300,8 +325,13 @@ func componentID(name string, params *httpsfv.Params) (string, error) {
 // components, read from Signature-Input.
 type covered struct {
 	authority, targetURI bool
-	agentCovered         bool
-	agentKey             string // ;key= of the signature-agent component, "" if unkeyed
+
+	// agentCovered is true when a signature-agent component has no parameter
+	// or only key. agentBare is true when one has no parameter, and agentKeys
+	// holds the key of each one whose only parameter is key.
+	agentCovered bool
+	agentBare    bool
+	agentKeys    []string
 }
 
 func coveredComponents(sigInputs *httpsfv.Dictionary, label string) (covered, error) {
@@ -339,22 +369,45 @@ func coveredComponents(sigInputs *httpsfv.Dictionary, label string) (covered, er
 		case "@target-uri":
 			c.targetURI = true
 		case "signature-agent":
-			if c.agentCovered {
-				// Covering two members makes attribution ambiguous.
-				return c, fmt.Errorf("%w: signature-agent covered more than once", ErrProfile)
-			}
-			c.agentCovered = true
-			if k, ok := item.Params.Get("key"); ok {
-				s, ok := k.(string)
-				if !ok {
+			k, keyed := item.Params.Get("key")
+			if keyed {
+				if _, ok := k.(string); !ok {
 					return c, fmt.Errorf("%w: signature-agent key is not a string", ErrMalformedSignature)
 				}
-				c.agentKey = s
+			}
+			// Cloudflare's web-bot-auth crate 0.9.0 ignores a signature-agent
+			// component with any other parameter.
+			switch len(item.Params.Names()) {
+			case 0:
+				c.agentCovered, c.agentBare = true, true
+			case 1:
+				if keyed {
+					c.agentCovered = true
+					c.agentKeys = append(c.agentKeys, k.(string))
+				}
 			}
 		}
 	}
 
 	return c, nil
+}
+
+// signedMember returns the Signature-Agent member that the signature labelled
+// label covers, and the key of the component that covers it, empty for the
+// bare component. The member is nil when the request has no Signature-Agent.
+func signedMember(agent *SignatureAgent, label string, cov covered) (*AgentMember, string, error) {
+	if agent == nil {
+		return nil, "", nil
+	}
+	// Protocol draft Section 5.2.1 requires the member to be signed.
+	if !cov.agentCovered {
+		return nil, "", fmt.Errorf("%w: Signature-Agent is not covered", ErrProfile)
+	}
+	m, key, err := agent.member(label, cov.agentBare, cov.agentKeys)
+	if err != nil {
+		return nil, "", err
+	}
+	return &m, key, nil
 }
 
 func (v *Verifier) verifyOne(r *http.Request, sigInputs *httpsfv.Dictionary, agent *SignatureAgent, d *httpsign.MessageDetails) (*Result, *VerifyError) {
@@ -378,6 +431,10 @@ func (v *Verifier) verifyOne(r *http.Request, sigInputs *httpsfv.Dictionary, age
 	if !cov.authority && !cov.targetURI {
 		return nil, invalid(label, fmt.Errorf("%w: neither @authority nor @target-uri is covered", ErrProfile))
 	}
+	member, agentKey, err := signedMember(agent, label, cov)
+	if err != nil {
+		return nil, invalid(label, err)
+	}
 
 	switch {
 	case d.Created.After(now.Add(v.opts.ClockSkew)):
@@ -388,18 +445,6 @@ func (v *Verifier) verifyOne(r *http.Request, sigInputs *httpsfv.Dictionary, age
 		return nil, invalid(label, fmt.Errorf("%w: expires is not after created", ErrProfile))
 	case d.Expires.Sub(*d.Created) > v.opts.MaxValidity:
 		return nil, invalid(label, fmt.Errorf("%w: %s, limit is %s", ErrValidityTooLong, d.Expires.Sub(*d.Created), v.opts.MaxValidity))
-	}
-
-	// Find the Signature-Agent member this signature covers. It is located
-	// by the component's ;key=, never by the signature label (protocol
-	// draft Section 6.6.1).
-	var member *AgentMember
-	if cov.agentCovered {
-		m, ok := agent.Member(cov.agentKey)
-		if !ok {
-			return nil, invalid(label, fmt.Errorf("%w: covered Signature-Agent member %q is missing", ErrProfile, cov.agentKey))
-		}
-		member = &m
 	}
 
 	key, identifier, verr := v.resolveKey(r.Context(), label, keyID, member, now)
@@ -426,10 +471,10 @@ func (v *Verifier) verifyOne(r *http.Request, sigInputs *httpsfv.Dictionary, age
 		fields.AddHeader("@target-uri")
 	}
 	switch {
-	case member != nil && agent.Legacy:
+	case member != nil && agentKey == "":
 		fields.AddHeader("signature-agent")
 	case member != nil:
-		fields.AddDictHeader("signature-agent", cov.agentKey)
+		fields.AddDictHeader("signature-agent", agentKey)
 	}
 
 	cfg := httpsign.NewVerifyConfig().
@@ -499,20 +544,20 @@ func (v *Verifier) resolveKey(ctx context.Context, label, keyID string, member *
 
 	switch {
 	case member == nil:
-	case member.Identifier == nil:
+	case member.Lookup.URLs == nil:
 		why = fmt.Errorf("%w: Signature-Agent member ignored: %w", ErrKeyUnknown, member.Err)
 	case v.opts.Resolver == nil:
-		why = fmt.Errorf("%w: no resolver for %s", ErrKeyUnknown, member.Identifier)
+		why = fmt.Errorf("%w: no resolver for %s", ErrKeyUnknown, member.Value)
 	default:
-		dir, err := v.opts.Resolver.Resolve(ctx, member.Identifier)
+		dir, identifier, err := v.opts.Resolver.Resolve(ctx, member.Lookup)
 		if err != nil {
-			why = fmt.Errorf("%w: %s: %w", ErrDiscovery, member.Identifier, err)
+			why = fmt.Errorf("%w: %s: %w", ErrDiscovery, member.Value, err)
 			break
 		}
 		if k, ok := dir.Key(keyID, now); ok {
-			return k, member.Identifier, nil
+			return k, identifier, nil
 		}
-		why = fmt.Errorf("%w: %s has no valid key %q", ErrKeyUnknown, member.Identifier, keyID)
+		why = fmt.Errorf("%w: %s has no valid key %q", ErrKeyUnknown, identifier, keyID)
 	}
 
 	if k, ok := v.static[keyID]; ok {
