@@ -11,10 +11,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/TecharoHQ/samesame"
+	"github.com/dunglas/httpsfv"
 	"github.com/lestrrat-go/jwx/v4/jwk"
 	"github.com/yaronf/httpsign"
 )
@@ -620,6 +622,220 @@ func TestVerify(t *testing.T) {
 				t.Errorf("identifier: want %s, got %v", testAgentIdentifier, res.Identifier)
 			case !tt.wantIdentifier && res.Identifier != nil:
 				t.Errorf("identifier: want none, got %s", res.Identifier)
+			}
+		})
+	}
+}
+
+// stdSignatureInput and stdSignature are StandardTestVector of Cloudflare's
+// web-bot-auth crate 0.9.0 (src/message_signatures.rs). The RFC 9421 Ed25519
+// test key signs @authority example.com, and the signature expires at
+// 1735693200.
+const (
+	stdSignatureInput = `sig1=("@authority");created=1735689600;keyid="poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U";alg="ed25519";expires=1735693200;nonce="gubxywVx7hzbYKatLgzuKDllDAIXAkz41PydU7aOY7vT+Mb3GJNxW0qD4zJ+IOQ1NVtg+BNbTCRUMt1Ojr5BgA==";tag="web-bot-auth"`
+	stdSignature      = `sig1=:uz2SAv+VIemw+Oo890bhYh6Xf5qZdLUgv6/PbiQfCFXcX/vt1A8Pf7OcgL2yUDUYXFtffNpkEr5W6dldqFrkDg==:`
+)
+
+func TestVerifyRepeats(t *testing.T) {
+	t.Parallel()
+
+	pub, _ := loadEd25519(t)
+	v, err := NewVerifier(VerifierOptions{
+		StaticKeys:    []crypto.PublicKey{pub},
+		AllowTestKeys: true,
+		Now:           func() time.Time { return time.Unix(1735689660, 0) },
+	})
+	if err != nil {
+		t.Fatalf("NewVerifier: %v", err)
+	}
+
+	const (
+		in  = stdSignatureInput
+		sig = stdSignature
+	)
+	for _, tt := range []struct {
+		name             string
+		input, signature []string
+		wantOutcome      Outcome
+		err              error
+	}{
+		{
+			name:        "one signature",
+			input:       []string{in},
+			signature:   []string{sig},
+			wantOutcome: OutcomeVerified,
+		},
+		// test_parsing_rejects_duplicate_labels
+		{
+			name:        "label repeated in Signature-Input on one line",
+			input:       []string{in + ", " + in},
+			signature:   []string{sig},
+			wantOutcome: OutcomeInvalid,
+			err:         ErrMalformedSignature,
+		},
+		{
+			name:        "label repeated in Signature-Input on two lines",
+			input:       []string{in, in},
+			signature:   []string{sig},
+			wantOutcome: OutcomeInvalid,
+			err:         ErrMalformedSignature,
+		},
+		{
+			name:        "label repeated in Signature on one line",
+			input:       []string{in},
+			signature:   []string{sig + ", " + sig},
+			wantOutcome: OutcomeInvalid,
+			err:         ErrMalformedSignature,
+		},
+		{
+			name:        "label repeated in Signature on two lines",
+			input:       []string{in},
+			signature:   []string{sig, sig},
+			wantOutcome: OutcomeInvalid,
+			err:         ErrMalformedSignature,
+		},
+		{
+			name:        "malformed second Signature-Input line",
+			input:       []string{in, "!!!invalid!!!"},
+			signature:   []string{sig},
+			wantOutcome: OutcomeInvalid,
+			err:         ErrMalformedSignature,
+		},
+		{
+			name:        "malformed second Signature line",
+			input:       []string{in},
+			signature:   []string{sig, "!!!invalid!!!"},
+			wantOutcome: OutcomeInvalid,
+			err:         ErrMalformedSignature,
+		},
+		{
+			// A count that splits at every comma would see sig1 twice.
+			name:        "comma inside a quoted parameter of another signature",
+			input:       []string{in + `, other=("@authority");created=1735689600;tag="x\", sig1=y"`},
+			signature:   []string{sig + ", other=:AA==:"},
+			wantOutcome: OutcomeVerified,
+		},
+		// test_parsing_rejects_duplicate_components
+		{
+			name:        "component covered twice",
+			input:       []string{strings.Replace(in, `("@authority")`, `("@authority" "@authority")`, 1)},
+			signature:   []string{sig},
+			wantOutcome: OutcomeInvalid,
+			err:         ErrMalformedSignature,
+		},
+		{
+			name:        "component covered twice by another signature",
+			input:       []string{in + `, sig2=("@authority" "@authority");created=1735689600;keyid="poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U";expires=1735693200;tag="web-bot-auth"`},
+			signature:   []string{sig + ", sig2=:AA==:"},
+			wantOutcome: OutcomeVerified,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			r := httptest.NewRequest(http.MethodGet, "https://example.com/", nil)
+			for _, line := range tt.input {
+				r.Header.Add("Signature-Input", line)
+			}
+			for _, line := range tt.signature {
+				r.Header.Add("Signature", line)
+			}
+
+			_, err := v.Verify(r)
+			if got := OutcomeOf(err); got != tt.wantOutcome {
+				t.Fatalf("outcome: want %s, got %s (%v)", tt.wantOutcome, got, err)
+			}
+			if tt.err != nil && !errors.Is(err, tt.err) {
+				t.Errorf("error: want %v, got %v", tt.err, err)
+			}
+		})
+	}
+}
+
+func TestParseSignatureDictionary(t *testing.T) {
+	t.Parallel()
+
+	const (
+		a = `sig1=("@authority");created=1735689600`
+		b = `sig2=("@authority");created=1735689600`
+	)
+	for _, tt := range []struct {
+		name    string
+		lines   []string
+		members int
+		err     bool
+	}{
+		// parse_signature_dictionary_fails_closed_on_malformed_or_duplicate_lines
+		{name: "two lines", lines: []string{a, b}, members: 2},
+		{name: "malformed second line", lines: []string{a, "!!!invalid!!!"}, err: true},
+		{name: "label repeated on two lines", lines: []string{a, a}, err: true},
+
+		{name: "no lines", members: 0},
+		{name: "label repeated on one line", lines: []string{a + ", " + a}, err: true},
+		{name: "Boolean member repeated", lines: []string{"sig1, sig1;x"}, err: true},
+		{name: "comma in a quoted parameter", lines: []string{`sig1=("@authority");nonce="a, sig1=b"`}, members: 1},
+		{name: "escaped quote before a comma", lines: []string{`sig1=("@authority");nonce="a\", sig1=b"`}, members: 1},
+		{name: "escaped backslash before the closing quote", lines: []string{`sig1=("@authority");nonce="a\\", sig2=:AA==:`}, members: 2},
+		{name: "comma in a component parameter", lines: []string{`sig1=("signature-agent";key="a, sig1=b" "@authority"), sig2=:AA==:`}, members: 2},
+		{name: "comma in a display string", lines: []string{`sig1=("@authority");x=%"a, sig1=b"`}, members: 1},
+		{name: "byte sequences", lines: []string{"sig1=:AA==:, sig2=:AA==:"}, members: 2},
+		{name: "label repeated after a quoted comma", lines: []string{`sig1=("@authority");nonce="a, b", sig1=:AA==:`}, err: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			d, err := parseSignatureDictionary("Signature-Input", tt.lines)
+			if tt.err {
+				if !errors.Is(err, ErrMalformedSignature) {
+					t.Errorf("want %v, got %v", ErrMalformedSignature, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("parseSignatureDictionary: %v", err)
+			}
+			if got := len(d.Names()); got != tt.members {
+				t.Errorf("members: want %d, got %d", tt.members, got)
+			}
+		})
+	}
+}
+
+// Component identity follows Cloudflare's web-bot-auth crate 0.9.0
+// (src/components.rs).
+func TestCoveredComponentsIdentity(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		components string
+		err        error
+	}{
+		{`"@authority" "@authority"`, ErrMalformedSignature},
+		{`"@authority" "Content-Type" "content-type"`, ErrMalformedSignature},
+		{`"@authority";req=?0 "@authority"`, ErrMalformedSignature},
+		{`"@authority" "content-type";sf=?0 "content-type"`, ErrMalformedSignature},
+		{`"@authority" "signature-agent" "signature-agent"`, ErrMalformedSignature},
+		{`"@authority" "signature-agent";key="a" "signature-agent";key="a"`, ErrMalformedSignature},
+		{`"@authority" "@authority";req`, nil},
+		{`"@authority" "x";key="a" "x";key="b"`, nil},
+		{`"@authority" "x";req;tr "x";tr;req`, nil},
+		{`"@authority" "@query-param";name="a" "@query-param";name="b"`, nil},
+		// wba does not choose between two covered Signature-Agent members.
+		{`"@authority" "signature-agent";key="a" "signature-agent";key="b"`, ErrProfile},
+	} {
+		t.Run(tt.components, func(t *testing.T) {
+			t.Parallel()
+
+			sigInputs, err := httpsfv.UnmarshalDictionary([]string{"sig1=(" + tt.components + ")"})
+			if err != nil {
+				t.Fatalf("UnmarshalDictionary: %v", err)
+			}
+			_, err = coveredComponents(sigInputs, "sig1")
+			switch {
+			case tt.err == nil && err != nil:
+				t.Errorf("want no error, got %v", err)
+			case tt.err != nil && !errors.Is(err, tt.err):
+				t.Errorf("want %v, got %v", tt.err, err)
 			}
 		})
 	}
