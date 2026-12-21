@@ -228,7 +228,7 @@ func parseSignatureDictionary(field string, lines []string) (*httpsfv.Dictionary
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s: %w", ErrMalformedSignature, field, err)
 	}
-	if len(d.Names()) > 0 && len(d.Names()) != dictionaryMembers(lines) {
+	if names := len(d.Names()); names > 0 && names != dictionaryMembers(lines) {
 		return nil, fmt.Errorf("%w: label repeated in %s", ErrMalformedSignature, field)
 	}
 	return d, nil
@@ -237,19 +237,47 @@ func parseSignatureDictionary(field string, lines []string) (*httpsfv.Dictionary
 // dictionaryMembers counts the members of the dictionary in lines, which
 // httpsfv has already accepted. httpsfv keeps only the last member of a
 // repeated key, so the count comes from the text. In a valid dictionary every
-// comma outside a String or Display String separates two members.
+// comma outside a String or Display String separates two members, and no other
+// bare item, key or parameter can hold a comma or a quote.
+//
+// The scan follows the lexer of httpsfv v1.1.1 for those two types. A String
+// opens at a quote and takes a backslash escape. A Display String opens at a
+// percent sign followed by a quote and ends at the next quote, and a backslash
+// in it is an ordinary byte. Outside both, a percent sign followed by a quote
+// always opens a Display String, because a quote cannot follow a Token in a
+// valid dictionary.
 func dictionaryMembers(lines []string) int {
+	const (
+		outside = iota
+		inString
+		inDisplayString
+	)
 	s := strings.Join(lines, ",")
 	n := 1
-	quoted := false
+	state := outside
 	for i := 0; i < len(s); i++ {
-		switch {
-		case quoted && s[i] == '\\':
-			i++
-		case s[i] == '"':
-			quoted = !quoted
-		case !quoted && s[i] == ',':
-			n++
+		switch state {
+		case outside:
+			switch {
+			case s[i] == ',':
+				n++
+			case s[i] == '"':
+				state = inString
+			case s[i] == '%' && i+1 < len(s) && s[i+1] == '"':
+				state = inDisplayString
+				i++
+			}
+		case inString:
+			switch s[i] {
+			case '\\':
+				i++
+			case '"':
+				state = outside
+			}
+		case inDisplayString:
+			if s[i] == '"' {
+				state = outside
+			}
 		}
 	}
 	return n
