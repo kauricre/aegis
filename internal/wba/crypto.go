@@ -7,6 +7,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"errors"
 	"fmt"
@@ -22,6 +23,7 @@ const (
 	AlgECDSAP256SHA256 = "ecdsa-p256-sha256"
 	AlgECDSAP384SHA384 = "ecdsa-p384-sha384"
 	AlgRSAPSSSHA512    = "rsa-pss-sha512"
+	AlgMLDSA44         = "ml-dsa-44"
 )
 
 // MinRSAKeyBits is the smallest RSA modulus accepted for verifying.
@@ -70,6 +72,15 @@ func verifierFunc(pub crypto.PublicKey) (newHTTPVerifier, string, error) {
 		return func(c *httpsign.VerifyConfig, f httpsign.Fields) (*httpsign.Verifier, error) {
 			return httpsign.NewRSAPSSVerifier(*k, c, f)
 		}, AlgRSAPSSSHA512, nil
+	case *mldsa.PublicKey:
+		if k.Parameters() != mldsa.MLDSA44() {
+			return nil, "", fmt.Errorf("%w: %s", ErrUnsupportedKey, k.Parameters())
+		}
+		// httpsign v0.6.1 verifies ML-DSA only through jwx's JWS verifier.
+		// The JWS algorithm follows from the key, which is ML-DSA-44 here.
+		return func(c *httpsign.VerifyConfig, f httpsign.Fields) (*httpsign.Verifier, error) {
+			return httpsign.NewJWSVerifier(nil, k, c, f)
+		}, AlgMLDSA44, nil
 	default:
 		return nil, "", fmt.Errorf("%w: %T", ErrUnsupportedKey, pub)
 	}

@@ -74,8 +74,8 @@ type VerifierOptions struct {
 	// (protocol draft Section 4.3).
 	StaticKeys []crypto.PublicKey
 
-	// AllowTestKeys accepts the published RFC 9421 test keys in StaticKeys.
-	// Only tests should set this.
+	// AllowTestKeys accepts the published test keys in StaticKeys. Only
+	// tests should set this.
 	AllowTestKeys bool
 
 	// MaxValidity caps expires - created. Zero means DefaultMaxValidity.
