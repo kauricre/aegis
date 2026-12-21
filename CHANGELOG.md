@@ -13,7 +13,15 @@ section for that version. Merging the pull request tags the release.
 
 ### Added
 
+- `Signature-Agent` values follow `draft-ietf-webbotauth-httpsig-protocol-01`: a value with a path is the URL of a JWK Set, which Aegis downloads as sent, with any media type and with `kid` ignored, and `{web_bot_auth.agent}` is that URL without its query; a dictionary member that names only an origin falls back to the origin itself when its well-known key directory answers `404` or `410`; and an uppercase host, a `:443` port or a query on an origin no longer stops verification. Such values used to get `unverified` with reason `key_unknown` or `discovery_failed`.
+- A signature that covers two `Signature-Agent` members is attributed to the one named like its label, and a bare `"signature-agent"` component verifies when the header holds one member; both used to get `invalid` with reason `profile`.
+
 ### Changed
+
+- A request whose signature does not cover its `Signature-Agent` header now gets `invalid` with reason `profile`, which `enforce` and `require` block with `403`; it used to get `unverified` with reason `key_unknown`. The agent has to cover `signature-agent` in its signature or leave the header out.
+- A `Signature-Agent` member with any parameter, `;type=directory` included, is now ignored as draft -01 requires, so a request whose signature covers it gets `unverified` with reason `key_unknown`, which `require` blocks; a member with `;type=directory` or an unknown parameter used to verify. The agent has to send the member without parameters.
+- A `Signature-Agent` header that is empty, has a member without a parameter that is not a string holding an `https` URL with a host, or puts a parameter on the single-string form now gets `invalid` with reason `malformed`, which `enforce` and `require` block with `400`; it used to get `unverified` with `key_unknown`, `invalid` with `profile`, or for a parameter on the single string, `verified`. The agent has to fix the header.
+- The single-string `Signature-Agent` covered as `"signature-agent";key=...` now gets `unverified` with reason `key_unknown` instead of `invalid` with `profile`, so `enforce` no longer blocks it, and the single-string form sent on several header lines and covered as `"signature-agent"` now gets `invalid` with `profile` instead of `malformed`, blocked with `403` instead of `400`.
 
 - Aegis checks signatures with its own copy of samesame v1.0.0's verification code, in `internal/wba`, instead of importing samesame; every request gets the same outcome and reason as before.
 - A request that repeats a signature label in `Signature-Input` or `Signature`, on one line or across lines, or whose signature covers the same component twice, now gets `invalid` with reason `malformed`, so `enforce` and `require` block it with `400`; Aegis used to check only the last instance of a repeated label and accepted a repeated component. If the access log shows `malformed` for an agent that verified before, that agent has to fix its signatures.
