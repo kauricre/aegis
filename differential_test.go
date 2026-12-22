@@ -42,8 +42,6 @@ var crateDifferences = map[string]string{
 	"keyid not a String on a signature that is not web-bot-auth":    "httpsign rejects a non-String keyid in every signature before Aegis selects one, and the crate reads keyid only in the signature it selects.",
 	"Signature-Input member that is not an inner list":              "httpsign rejects a Signature-Input member that is not an inner list before Aegis selects a signature, and the crate skips such a member.",
 	"signature that is not web-bot-auth without a Signature member": "httpsign rejects a Signature-Input member without its Signature member before Aegis selects a signature, and the crate looks up only the selected signature.",
-
-	"checked at expires": "wba replaces a zero clock_skew with its default, so the crate-like settings use one nanosecond, under which a signature is still valid in the second its expires names, and the crate counts it expired from that second.",
 }
 
 const noSignatureAgent = "The request has no Signature-Agent, the crate verifies with whatever keys its caller put in the keyring, and the Caddy handler takes no keys out of band, so Aegis has none."
@@ -62,9 +60,10 @@ var defaultDifferences = map[string]string{
 
 // crateResult is one line of crateFile.
 type crateResult struct {
-	Name  string `json:"name"`
-	Pass  bool   `json:"pass"`
-	Error string `json:"error"`
+	Name   string `json:"name"`
+	Digest string `json:"digest"`
+	Pass   bool   `json:"pass"`
+	Error  string `json:"error"`
 }
 
 // TestDifferential checks every request of corpusFile with Aegis twice and
@@ -143,7 +142,7 @@ func crateAnswer(r crateResult) string {
 }
 
 // readCrateResults reads crateFile, which must answer each case of cases
-// once and nothing else.
+// once, as the case is now, and nothing else.
 func readCrateResults(t *testing.T, cases []corpusCase) map[string]crateResult {
 	t.Helper()
 	f, err := os.Open(crateFile)
@@ -167,8 +166,12 @@ func readCrateResults(t *testing.T, cases []corpusCase) map[string]crateResult {
 		t.Fatal(err)
 	}
 	for _, c := range cases {
-		if _, ok := results[c.Name]; !ok {
+		r, ok := results[c.Name]
+		if !ok {
 			t.Fatalf("%s does not answer %q, regenerate it", crateFile, c.Name)
+		}
+		if r.Digest != c.Digest {
+			t.Fatalf("%s answers %q as it was before the case changed, regenerate it", crateFile, c.Name)
 		}
 	}
 	if len(results) != len(cases) {
@@ -186,9 +189,11 @@ func readCrateResults(t *testing.T, cases []corpusCase) map[string]crateResult {
 // so that they cannot change an answer. Published test keys are accepted,
 // plain HTTP is accepted, there are no nonce checks, and max_validity is the
 // longest Duration. The crate has no clock skew, and wba replaces a zero
-// skew with its default, so the skew is one nanosecond. Times are whole
-// seconds, so this skew changes no answer, except that a signature is not yet
-// expired at the second its expires names.
+// skew with its default, so the skew is one nanosecond and the clock runs one
+// nanosecond ahead of the case's time. A signature is then expired from the
+// instant its expires names, as in the crate. It is not yet valid while
+// created is more than two nanoseconds ahead, which for whole seconds is the
+// crate's rule that created is ahead at all.
 func runCorpus(t *testing.T, cases []corpusCase, crateLike bool) map[string]string {
 	t.Helper()
 	var current atomic.Pointer[corpusCase]
@@ -268,6 +273,7 @@ func runCorpus(t *testing.T, cases []corpusCase, crateLike bool) map[string]stri
 		if crateLike {
 			o.MaxValidity = math.MaxInt64
 			o.ClockSkew = time.Nanosecond
+			o.Now = func() time.Time { return time.Unix(current.Load().Now, 1) }
 			o.AllowInsecure = true
 			o.NonceStore = nil
 		} else {

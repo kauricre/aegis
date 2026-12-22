@@ -46,6 +46,10 @@ type corpusCase struct {
 	// Algorithms are the accepted algorithms, most preferred first. Empty
 	// means the default of both implementations, ml-dsa-44 then ed25519.
 	Algorithms []string `json:"algorithms,omitempty"`
+	// Digest is the hex SHA-256 of the case's JSON without the digest. The
+	// harness echoes it, so an answer for an older version of the case is
+	// told apart.
+	Digest string `json:"digest,omitempty"`
 }
 
 type servedKey struct {
@@ -60,11 +64,13 @@ type servedKey struct {
 func TestDifferentialCorpus(t *testing.T) {
 	cases := append(cloudflareCorpus(t), aegisCorpus(t)...)
 	seen := make(map[string]bool, len(cases))
-	for _, c := range cases {
+	for i, c := range cases {
 		if seen[c.Name] {
 			t.Fatalf("case %q is in the corpus twice", c.Name)
 		}
 		seen[c.Name] = true
+		sum := sha256.Sum256(mustJSON(t, c))
+		cases[i].Digest = hex.EncodeToString(sum[:])
 	}
 	b, err := json.MarshalIndent(cases, "", "  ")
 	if err != nil {
@@ -90,6 +96,11 @@ func TestDifferentialCorpus(t *testing.T) {
 // well-known URL of https://signature-agent.test, without their private
 // members and their kid, which is a name and not the thumbprint. Each is checked
 // a minute after it was created.
+//
+// The two RSA-PSS vectors are no RSA coverage. Under the default algorithms
+// both implementations refuse them for their alg before any key is used, and
+// with rsa-pss-sha512 accepted the crate's default backend still could not
+// import the RSA key.
 func cloudflareCorpus(t *testing.T) []corpusCase {
 	t.Helper()
 	const wellKnown = "https://signature-agent.test" + wba.WellKnownPath
@@ -545,7 +556,7 @@ func aegisCorpus(t *testing.T) []corpusCase {
 
 		// Duplicate covered components.
 		{name: "@authority covered twice", category: "duplicate component", agent: []string{member}, sigs: one(`"@authority" "@authority" "signature-agent";key="agent"`), keys: atAgent},
-		{name: "field covered twice in two cases", category: "duplicate component", agent: []string{member}, extra: [][2]string{{"Content-Type", "text/plain"}}, sigs: one(keyed + ` "content-type" "Content-Type"`), keys: atAgent},
+		{name: "content-type covered as Content-Type and content-type", category: "duplicate component", agent: []string{member}, extra: [][2]string{{"Content-Type", "text/plain"}}, sigs: one(keyed + ` "content-type" "Content-Type"`), keys: atAgent},
 		{name: "@authority covered twice, once with req=?0", category: "duplicate component", agent: []string{member}, sigs: one(keyed + ` "@authority";req=?0`), keys: atAgent},
 		{name: "component covered twice by a signature not selected", category: "duplicate component", agent: []string{member},
 			sigs: []sigSpec{{label: "sig1", components: keyed, key: ed, alg: wba.AlgEd25519}, {label: "sig2", components: keyed + ` "@authority"`, key: ed, alg: wba.AlgRSAPSSSHA512, dummy: true}}, keys: atAgent},
