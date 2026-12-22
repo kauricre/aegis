@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/dunglas/httpsfv"
@@ -174,9 +175,12 @@ func (v *Verifier) Verify(r *http.Request) (*Result, error) {
 		return nil, invalid("", ErrInsecureTransport)
 	}
 
-	sigInputs, err := httpsfv.UnmarshalDictionary(r.Header.Values("Signature-Input"))
+	sigInputs, err := parseSignatureDictionary("Signature-Input", r.Header.Values("Signature-Input"))
 	if err != nil {
-		return nil, invalid("", fmt.Errorf("%w: Signature-Input: %w", ErrMalformedSignature, err))
+		return nil, invalid("", err)
+	}
+	if _, err := parseSignatureDictionary("Signature", r.Header.Values("Signature")); err != nil {
+		return nil, invalid("", err)
 	}
 
 	all, err := httpsign.RequestDetailsListByTag(r, TagWebBotAuth)
@@ -216,6 +220,82 @@ func (v *Verifier) Verify(r *http.Request) (*Result, error) {
 	return nil, firstUnverified
 }
 
+// parseSignatureDictionary parses all lines of the Signature or
+// Signature-Input field as one dictionary. RFC 9421 Sections 4.1 and 4.2 allow
+// each label once across all lines.
+func parseSignatureDictionary(field string, lines []string) (*httpsfv.Dictionary, error) {
+	d, err := httpsfv.UnmarshalDictionary(lines)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %w", ErrMalformedSignature, field, err)
+	}
+	if names := len(d.Names()); names > 0 && names != dictionaryMembers(lines) {
+		return nil, fmt.Errorf("%w: label repeated in %s", ErrMalformedSignature, field)
+	}
+	return d, nil
+}
+
+// dictionaryMembers counts the members of the dictionary in lines, which
+// httpsfv has already accepted. httpsfv keeps only the last member of a
+// repeated key, so the count comes from the text. In a valid dictionary every
+// comma outside a String or Display String separates two members, and no other
+// bare item, key or parameter can hold a comma or a quote.
+//
+// The scan follows the lexer of httpsfv v1.1.1 for those two types. A String
+// opens at a quote and takes a backslash escape. A Display String opens at a
+// percent sign followed by a quote and ends at the next quote, and a backslash
+// in it is an ordinary byte. Outside both, a percent sign followed by a quote
+// always opens a Display String, because a quote cannot follow a Token in a
+// valid dictionary.
+func dictionaryMembers(lines []string) int {
+	const (
+		outside = iota
+		inString
+		inDisplayString
+	)
+	s := strings.Join(lines, ",")
+	n := 1
+	state := outside
+	for i := 0; i < len(s); i++ {
+		switch state {
+		case outside:
+			switch {
+			case s[i] == ',':
+				n++
+			case s[i] == '"':
+				state = inString
+			case s[i] == '%' && i+1 < len(s) && s[i+1] == '"':
+				state = inDisplayString
+				i++
+			}
+		case inString:
+			switch s[i] {
+			case '\\':
+				i++
+			case '"':
+				state = outside
+			}
+		case inDisplayString:
+			if s[i] == '"' {
+				state = outside
+			}
+		}
+	}
+	return n
+}
+
+// componentID is the identity of a covered component as Cloudflare's
+// web-bot-auth crate compares them. The name is lowercased and a Boolean
+// parameter that is false counts as absent.
+func componentID(name string, params *httpsfv.Params) (string, error) {
+	id := httpsfv.NewItem(strings.ToLower(name))
+	for _, k := range params.Names() {
+		if v, _ := params.Get(k); v != false {
+			id.Params.Add(k, v)
+		}
+	}
+	return httpsfv.Marshal(id)
+}
+
 // covered is what verifyOne needs to know about a signature's covered
 // components, read from Signature-Input.
 type covered struct {
@@ -236,11 +316,22 @@ func coveredComponents(sigInputs *httpsfv.Dictionary, label string) (covered, er
 		return c, fmt.Errorf("%w: Signature-Input %q is not an inner list", ErrMalformedSignature, label)
 	}
 
+	seen := make(map[string]bool, len(list.Items))
 	for _, item := range list.Items {
 		name, ok := item.Value.(string)
 		if !ok {
 			return c, fmt.Errorf("%w: component is not a string", ErrMalformedSignature)
 		}
+
+		// RFC 9421 Section 2.5 allows each component once.
+		id, err := componentID(name, item.Params)
+		if err != nil {
+			return c, fmt.Errorf("%w: %w", ErrMalformedSignature, err)
+		}
+		if seen[id] {
+			return c, fmt.Errorf("%w: component %s covered twice", ErrMalformedSignature, id)
+		}
+		seen[id] = true
 
 		switch name {
 		case "@authority":

@@ -186,6 +186,46 @@ func TestModes(t *testing.T) {
 	}
 }
 
+func TestRepeatedLabel(t *testing.T) {
+	agent := newAgent(t)
+	repeat := func(r *http.Request) *http.Request {
+		r.Header.Add("Signature", r.Header.Get("Signature"))
+		return r
+	}
+
+	for _, tc := range []struct {
+		mode               string
+		signed, repeated string
+	}{
+		{"observe", "200 verified ", "200 invalid malformed"},
+		{"enforce", "200 verified ", "400 "},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			s := serve(t, `
+	web_bot_auth {
+		mode `+tc.mode+`
+	}
+	respond "{web_bot_auth.outcome} {web_bot_auth.reason}"`)
+
+			for _, req := range []struct {
+				name string
+				r    *http.Request
+				want string
+			}{
+				{"signed", sign(t, agent, get(t, s.url)), tc.signed},
+				{"label repeated", repeat(sign(t, agent, get(t, s.url))), tc.repeated},
+			} {
+				t.Run(req.name, func(t *testing.T) {
+					resp, body := s.do(t, req.r)
+					if got := strconv.Itoa(resp.StatusCode) + " " + body; got != req.want {
+						t.Errorf("response = %q, want %q", got, req.want)
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestBlockedInvalidRequestStatus(t *testing.T) {
 	for _, tc := range []struct {
 		err  error

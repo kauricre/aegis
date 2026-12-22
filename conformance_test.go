@@ -208,7 +208,7 @@ var cloudflareVectors = []vector{
 // ParallaxGrain/webbotauth-negative-vectors at commit b786dd8, licensed
 // CC0-1.0, that must not verify, each checked at the time the set gives. Each
 // name ends in the reason the set expects. samesame disagrees with the set
-// on 3 of them, marked below.
+// on 2 of them, marked below.
 var parallaxGrainVectors = []vector{
 	{
 		name: "ParallaxGrain NV-01 target-not-covered", now: 1735689660,
@@ -314,9 +314,6 @@ var parallaxGrainVectors = []vector{
 		},
 		want: "invalid malformed",
 	},
-	// The set expects invalid: RFC 9421 Section 2.5 forbids a signature base
-	// that holds a component twice, but httpsign, samesame's signature engine,
-	// builds one.
 	{
 		name: "ParallaxGrain NV-19 duplicate-component", now: 1735689660,
 		method: "GET", url: "https://example.com/",
@@ -325,7 +322,7 @@ var parallaxGrainVectors = []vector{
 			"Signature-Input": `sig1=("@authority" "@authority" "signature-agent";key="sig1");created=1735689600;keyid="poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U";alg="ed25519";expires=4889289600;tag="web-bot-auth"`,
 			"Signature":       `sig1=:pI8eHSuMEPbVLPtEQK368TDMssBWtvsVc6NCuQyp1T6oMnk/Pkpxc4yJhm/kzHLNwqelACukRNMMgh0/FqtFBA==:`,
 		},
-		want: "verified ",
+		want: "invalid malformed",
 	},
 	{
 		name: "ParallaxGrain NV-12 signature-agent-absent", now: 1735689660,
@@ -391,10 +388,8 @@ var parallaxGrainVectors = []vector{
 }
 
 // repeatedLabelVectors repeat the label sig1, which RFC 9421 Sections 4.1 and
-// 4.2 forbid. Cloudflare's verifiers reject a repeat. samesame keeps the last
-// instance of each label, as RFC 9651 parses a dictionary, and checks only
-// that one. These vectors pin that answer, so a change to wba that starts
-// rejecting fails them and the CHANGELOG can say so.
+// 4.2 forbid. Aegis rejects the repeat as malformed, as Cloudflare's verifier
+// does, whichever instance holds the good signature.
 var repeatedLabelVectors = []vector{
 	{
 		name: "repeated label in Signature, one line, good last", now: 1735689660,
@@ -404,7 +399,7 @@ var repeatedLabelVectors = []vector{
 			"Signature-Input": repeatedLabelInput,
 			"Signature":       repeatedLabelBad + ", " + repeatedLabelGood,
 		},
-		want: "verified ",
+		want: "invalid malformed",
 	},
 	{
 		name: "repeated label in Signature, one line, good first", now: 1735689660,
@@ -414,7 +409,7 @@ var repeatedLabelVectors = []vector{
 			"Signature-Input": repeatedLabelInput,
 			"Signature":       repeatedLabelGood + ", " + repeatedLabelBad,
 		},
-		want: "invalid bad_signature",
+		want: "invalid malformed",
 	},
 	{
 		name: "repeated label in Signature, two lines, good last", now: 1735689660,
@@ -424,7 +419,7 @@ var repeatedLabelVectors = []vector{
 			"Signature-Input": repeatedLabelInput,
 			"Signature":       repeatedLabelBad + "\n" + repeatedLabelGood,
 		},
-		want: "verified ",
+		want: "invalid malformed",
 	},
 	{
 		name: "repeated label in Signature, two lines, good first", now: 1735689660,
@@ -434,7 +429,7 @@ var repeatedLabelVectors = []vector{
 			"Signature-Input": repeatedLabelInput,
 			"Signature":       repeatedLabelGood + "\n" + repeatedLabelBad,
 		},
-		want: "invalid bad_signature",
+		want: "invalid malformed",
 	},
 	{
 		name: "repeated label in Signature-Input, one line, signed last", now: 1735689660,
@@ -444,7 +439,7 @@ var repeatedLabelVectors = []vector{
 			"Signature-Input": repeatedLabelOtherInput + ", " + repeatedLabelInput,
 			"Signature":       repeatedLabelGood,
 		},
-		want: "verified ",
+		want: "invalid malformed",
 	},
 	{
 		name: "repeated label in Signature-Input, one line, signed first", now: 1735689660,
@@ -454,7 +449,7 @@ var repeatedLabelVectors = []vector{
 			"Signature-Input": repeatedLabelInput + ", " + repeatedLabelOtherInput,
 			"Signature":       repeatedLabelGood,
 		},
-		want: "invalid bad_signature",
+		want: "invalid malformed",
 	},
 	{
 		name: "repeated label in Signature-Input, two lines, signed last", now: 1735689660,
@@ -464,7 +459,7 @@ var repeatedLabelVectors = []vector{
 			"Signature-Input": repeatedLabelOtherInput + "\n" + repeatedLabelInput,
 			"Signature":       repeatedLabelGood,
 		},
-		want: "verified ",
+		want: "invalid malformed",
 	},
 	{
 		name: "repeated label in Signature-Input, two lines, signed first", now: 1735689660,
@@ -474,7 +469,7 @@ var repeatedLabelVectors = []vector{
 			"Signature-Input": repeatedLabelInput + "\n" + repeatedLabelOtherInput,
 			"Signature":       repeatedLabelGood,
 		},
-		want: "invalid bad_signature",
+		want: "invalid malformed",
 	},
 }
 
