@@ -46,16 +46,34 @@ var crateDifferences = map[string]string{
 
 const noSignatureAgent = "The request has no Signature-Agent, the crate verifies with whatever keys its caller put in the keyring, and the Caddy handler takes no keys out of band, so Aegis has none."
 
-// defaultDifferences are the reasons for which Aegis with its default
-// settings disagrees with Aegis with the crate-like settings, by the reason
-// code of the run that does not verify the request.
-var defaultDifferences = map[string]string{
-	"validity_too_long":  "The default max_validity is 24 hours, the Cloudflare vectors are valid for about 100 years, and the crate has no maximum.",
-	"not_yet_valid":      "The default clock_skew of one minute accepts a created up to a minute ahead, and the crate accepts none.",
-	"expired":            "The default clock_skew of one minute accepts a signature up to a minute after its expires, and the crate accepts none.",
-	"key_unknown":        "By default Aegis drops the published test keys from a key directory, as draft Section 6.8 recommends, and the crate accepts any key.",
-	"insecure_transport": "By default Aegis refuses signatures sent over plain HTTP, as draft Section 6.1 recommends, and the crate does not see the transport.",
-	"replay":             "By default Aegis remembers nonces and refuses one it has seen, and the crate keeps no nonces.",
+// defaultDifferences are the cases of corpusFile where Aegis with its default
+// settings and Aegis with the crate-like settings disagree on whether the
+// request verifies, each with the reason code of the run that does not verify
+// it and why.
+var defaultDifferences = map[string]defaultDifference{
+	"Cloudflare architecture_v2 ed25519 sig2":                        {"validity_too_long", longerThanMaxValidity},
+	"Cloudflare architecture_v2 ml-dsa-44 sig2":                      {"validity_too_long", longerThanMaxValidity},
+	"Cloudflare dual_signature_v1 ed25519-ml-dsa-44-signature-agent": {"validity_too_long", longerThanMaxValidity},
+	"valid for two days":                                             {"validity_too_long", longerThanMaxValidity},
+
+	"checked 30 seconds before created": {"not_yet_valid", "The default clock_skew of one minute accepts a created up to a minute ahead, and the crate accepts none."},
+	"checked at expires":                {"expired", afterExpires},
+	"checked 30 seconds after expires":  {"expired", afterExpires},
+
+	"published test key":                  {"key_unknown", "By default Aegis drops the published test keys from a key directory, as draft Section 6.8 recommends, and the crate accepts any key."},
+	"plain HTTP":                          {"insecure_transport", "By default Aegis refuses signatures sent over plain HTTP, as draft Section 6.1 recommends, and the crate does not see the transport."},
+	"keyed dictionary member, sent again": {"replay", "By default Aegis remembers nonces and refuses one it has seen, and the crate keeps no nonces."},
+}
+
+const (
+	longerThanMaxValidity = "The default max_validity is 24 hours, the signature is valid for longer, and the crate has no maximum."
+	afterExpires          = "The default clock_skew of one minute accepts a signature up to a minute after its expires, and the crate accepts none."
+)
+
+// defaultDifference is one entry of defaultDifferences.
+type defaultDifference struct {
+	code string // the reason code of the run that does not verify the case
+	why  string
 }
 
 // crateResult is one line of crateFile.
@@ -83,7 +101,6 @@ func TestDifferential(t *testing.T) {
 	}
 
 	var agree, differ, defaultDiffer int
-	usedDefault := make(map[string]bool)
 	for _, c := range cases {
 		want := crate[c.Name]
 		like, def := crateLike[c.Name], defaults[c.Name]
@@ -100,18 +117,23 @@ func TestDifferential(t *testing.T) {
 			t.Logf("%s: Aegis gives %q and the crate %s", c.Name, like, crateAnswer(want))
 		}
 
+		d, listedDefault := defaultDifferences[c.Name]
 		if verified(def) != verified(like) {
 			defaultDiffer++
 			// The reason is that of the run that does not verify.
-			why := reasonPart(def)
+			code := reasonPart(def)
 			if verified(def) {
-				why = reasonPart(like)
+				code = reasonPart(like)
 			}
-			usedDefault[why] = true
 			t.Logf("%s: default settings give %q and crate-like settings %q", c.Name, def, like)
-			if _, ok := defaultDifferences[why]; !ok {
-				t.Errorf("%s: default settings give %q and crate-like settings %q, and defaultDifferences does not list %s", c.Name, def, like, why)
+			switch {
+			case !listedDefault:
+				t.Errorf("%s: default settings give %q and crate-like settings %q, and defaultDifferences does not list it", c.Name, def, like)
+			case code != d.code:
+				t.Errorf("%s: default settings give %q and crate-like settings %q, and defaultDifferences expects %s (%s)", c.Name, def, like, d.code, d.why)
 			}
+		} else if listedDefault {
+			t.Errorf("%s: defaultDifferences lists it (%s), but default settings give %q and crate-like settings %q", c.Name, d.why, def, like)
 		}
 	}
 	for name, reason := range crateDifferences {
@@ -119,9 +141,9 @@ func TestDifferential(t *testing.T) {
 			t.Errorf("crateDifferences lists %q (%s), which is not in the corpus", name, reason)
 		}
 	}
-	for why, reason := range defaultDifferences {
-		if !usedDefault[why] {
-			t.Errorf("defaultDifferences lists %s (%s), but no case differs for it", why, reason)
+	for name, d := range defaultDifferences {
+		if _, ok := crate[name]; !ok {
+			t.Errorf("defaultDifferences lists %q (%s), which is not in the corpus", name, d.why)
 		}
 	}
 	t.Logf("%d cases: %d agree with the crate and %d differ, %d differ between default and crate-like settings", len(cases), agree, differ, defaultDiffer)

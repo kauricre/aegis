@@ -394,7 +394,12 @@ func (f *Fetcher) fetch(ctx context.Context, identifier *url.URL, etag, lastModi
 	if err != nil {
 		return result, fmt.Errorf("%w: %w", ErrFetchFailed, err)
 	}
-	req.Header.Set("Accept", MediaTypeDirectory)
+	wellKnown := isWellKnown(identifier)
+	accept := acceptJWKSet
+	if wellKnown {
+		accept = MediaTypeDirectory
+	}
+	req.Header.Set("Accept", accept)
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
 	}
@@ -426,7 +431,6 @@ func (f *Fetcher) fetch(ctx context.Context, identifier *url.URL, etag, lastModi
 
 	// Protocol draft Section 5.5.1 requires a media type only at the
 	// well-known URI. A JWK Set at another URL may serve other consumers.
-	wellKnown := identifier.Path == WellKnownPath
 	if wellKnown {
 		mt, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 		if err != nil || mt != MediaTypeDirectory {
@@ -458,6 +462,20 @@ func (f *Fetcher) fetch(ctx context.Context, identifier *url.URL, etag, lastModi
 	result.lastModified = resp.Header.Get("Last-Modified")
 	result.ttl = f.ttl(resp.Header)
 	return result, nil
+}
+
+// acceptJWKSet is the Accept header of a fetch away from the well-known URI.
+// Protocol draft Section 5.5.1 requires the directory media type only at the
+// well-known URI, and a JWK Set endpoint that negotiates content answers a
+// request for that type alone with 406.
+const acceptJWKSet = "application/jwk-set+json, application/json;q=0.9, */*;q=0.8"
+
+// isWellKnown reports whether u is the well-known URI of its origin. It reads
+// the path as the request sends it, because a path that only decodes to the
+// well-known one, such as /.well-known%2Fhttp-message-signatures-directory,
+// names another resource.
+func isWellKnown(u *url.URL) bool {
+	return u.EscapedPath() == WellKnownPath
 }
 
 // dropUnboundKeys removes keys without a valid directory response signature

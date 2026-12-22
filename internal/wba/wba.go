@@ -1,9 +1,8 @@
 // Copied from github.com/TecharoHQ/samesame v1.0.0 (samesame.go), AGPL-3.0, and modified for Aegis from 2026-12-21.
 
 // Package wba implements Web Bot Auth: HTTP Message Signatures (RFC 9421)
-// as profiled by draft-meunier-web-bot-auth-architecture, plus the key
-// directory and Signature-Agent header from
-// draft-meunier-http-message-signatures-directory.
+// as profiled by draft-ietf-webbotauth-httpsig-protocol-01, which also
+// defines the key directory and the Signature-Agent header.
 package wba
 
 const (

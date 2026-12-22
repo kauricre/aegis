@@ -90,6 +90,13 @@ func TestParseSignatureAgent(t *testing.T) {
 			want:   []wantMember{{key: "sig1", value: "https://signature-agent.test:443/jwks.json", urls: []string{"https://signature-agent.test/jwks.json"}}},
 		},
 		{
+			// The host check reads the hostname, which Go gives without the
+			// brackets and the port.
+			name:   "IPv6 literal names a host",
+			header: []string{`sig1="https://[::1]:443/x"`},
+			want:   []wantMember{{key: "sig1", value: "https://[::1]:443/x", urls: []string{"https://[::1]/x"}}},
+		},
+		{
 			name:   "scheme and host are lowercased, the path is not",
 			header: []string{`sig1="HTTPS://Signature-Agent.TEST/Keys"`},
 			want:   []wantMember{{key: "sig1", value: "HTTPS://Signature-Agent.TEST/Keys", urls: []string{"https://signature-agent.test/Keys"}}},
@@ -195,6 +202,12 @@ func TestParseSignatureAgent(t *testing.T) {
 		{name: "backslash for the authority", header: []string{`sig1="https://\\signature-agent.test"`}, err: ErrMalformedSignatureAgent},
 		{name: "empty authority", header: []string{`"https:///signature-agent.test"`}, err: ErrMalformedSignatureAgent},
 		{name: "userinfo without a host", header: []string{`sig1="https://user@/jwks.json"`}, err: ErrMalformedSignatureAgent},
+		{name: "default port without a host", header: []string{`sig1="https://:443/jwks.json"`}, err: ErrMalformedSignatureAgent},
+		{name: "other port without a host", header: []string{`sig1="https://:8443"`}, err: ErrMalformedSignatureAgent},
+		{name: "empty port without a host", header: []string{`sig1="https://:/x"`}, err: ErrMalformedSignatureAgent},
+		{name: "legacy default port without a host", header: []string{`"https://:443/jwks.json"`}, err: ErrMalformedSignatureAgent},
+		{name: "legacy other port without a host", header: []string{`"https://:8443"`}, err: ErrMalformedSignatureAgent},
+		{name: "legacy empty port without a host", header: []string{`"https://:/x"`}, err: ErrMalformedSignatureAgent},
 		{name: "http scheme", header: []string{`sig1="http://signature-agent.test"`}, err: ErrMalformedSignatureAgent},
 		{name: "data URI", header: []string{`sig1="data:application/http-message-signatures-directory+json;utf8,{}"`}, err: ErrMalformedSignatureAgent},
 		{name: "one bad member fails the header", header: []string{`a="https://a.test", b="http://b.test"`}, err: ErrMalformedSignatureAgent},

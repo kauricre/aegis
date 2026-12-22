@@ -767,11 +767,11 @@ func TestValidate(t *testing.T) {
 		row{`{"mode":"block"}`, `mode must be observe, enforce or require, not "block"`},
 		row{`{"min_ttl":"1h","max_ttl":"1h"}`, ""},
 		row{`{"min_ttl":"2h","max_ttl":"1h"}`, "min_ttl 2h0m0s is greater than max_ttl 1h0m0s"},
-		// samesame's defaults are a min_ttl of 1m and a max_ttl of 24h.
+		// wba's defaults are a min_ttl of 1m and a max_ttl of 24h.
 		row{`{"min_ttl":"1d"}`, ""},
-		row{`{"min_ttl":"2d"}`, "min_ttl 48h0m0s is greater than samesame's default max_ttl 24h0m0s"},
+		row{`{"min_ttl":"2d"}`, "min_ttl 48h0m0s is greater than the default max_ttl 24h0m0s"},
 		row{`{"max_ttl":"1m"}`, ""},
-		row{`{"max_ttl":"30s"}`, "samesame's default min_ttl 1m0s is greater than max_ttl 30s"},
+		row{`{"max_ttl":"30s"}`, "the default min_ttl 1m0s is greater than max_ttl 30s"},
 		row{`{"nonce_store":{"store":"test"},"nonce_store_timeout":0}`, "nonce_store_timeout must be positive"},
 		row{`{"nonce_store":{"store":"test"},"nonce_store_timeout":-1}`, "nonce_store_timeout must be positive"},
 		row{`{"nonce_store":{"store":"test"},"nonce_store_timeout":"1s"}`, ""},

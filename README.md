@@ -543,6 +543,7 @@ The nonces are kept in memory, which limits the protection:
 - Directives with different `max_nonces` values remember separate nonces, so a replay sent to a path that a directive with another value checks gets `verified`, once per value.
 - Directives that share nonces but have different `clock_skew` values remember each nonce until `expires` plus the `clock_skew` of the directive that verified it first. Until the larger `clock_skew` also runs out, a replay sent to a directive with that larger value gets `verified`.
 - A config reload forgets the nonces of each `max_nonces` value that no directive of the new config has.
+- A request that carries several Web Bot Auth signatures, each with its own nonce, can get `verified` once per signature, also with `nonce_store`. Only the nonce of the signature a directive checks is remembered, so a replay with that signature removed is checked by another one, whose nonce was never remembered. Directives with different `algorithms` can check different signatures of the same request, so a replay sent to a path that a directive with other `algorithms` checks can get `verified` without removing anything.
 
 ## Shared nonce store
 
@@ -809,5 +810,12 @@ including `Signature`.
 
 ## License
 
-AGPL-3.0, because Aegis builds on [samesame](https://github.com/TecharoHQ/samesame),
-which is AGPL-3.0. See [LICENSE](LICENSE).
+AGPL-3.0. See [LICENSE](LICENSE).
+
+The verification code in `internal/wba` is copied from
+[samesame](https://github.com/TecharoHQ/samesame) v1.0.0, which is AGPL-3.0,
+and changed for Aegis. Test vectors, ported tests and the rules for
+`Signature-Agent`, signature selection and coverage come from Cloudflare's
+[web-bot-auth](https://github.com/cloudflare/web-bot-auth), which is
+Apache-2.0. [NOTICE](NOTICE) lists what comes from where, including the other
+test vectors.

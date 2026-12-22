@@ -211,7 +211,8 @@ const vectorDirectory = `{"keys": [
 ]}`
 
 // cloudflareVectors are the request vectors of cloudflare/web-bot-auth at
-// commit c9e5a23, licensed Apache-2.0, from the files
+// commit c9e5a23, Copyright (c) 2025 Cloudflare, Inc., licensed Apache-2.0
+// with the licence text in testdata/cloudflare/LICENSE, from the files
 // web_bot_auth_architecture_v1.json and web_bot_auth_architecture_v2.json in
 // packages/web-bot-auth/test/test_data, each checked one minute after it was
 // signed. The sig2 vectors are those of the protocol draft's Appendix E. The

@@ -188,7 +188,8 @@ func discoveryURL(value string) (*url.URL, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrMalformedSignatureAgent, err)
 	}
-	if u.Host == "" {
+	// Host is not empty for an authority that is only a port, such as :443.
+	if u.Hostname() == "" {
 		return nil, fmt.Errorf("%w: %q names no host", ErrMalformedSignatureAgent, value)
 	}
 	u.Host = strings.ToLower(strings.TrimSuffix(u.Host, ":443"))
