@@ -1,0 +1,45 @@
+Aegis
+https://github.com/kauricre/aegis
+
+Aegis is licensed under the GNU Affero General Public License, version 3.
+The licence text is in LICENSE.
+
+Aegis contains material from the projects below.
+
+
+samesame
+https://github.com/TecharoHQ/samesame
+
+The Go files in internal/wba are copied from samesame v1.0.0 and have been
+modified for Aegis since 2026-12-21. Each file names the samesame file it
+comes from in its first line. samesame is licensed under the GNU Affero
+General Public License, version 3, the licence in LICENSE.
+
+
+cloudflare/web-bot-auth
+https://github.com/cloudflare/web-bot-auth
+
+Copyright (c) 2025 Cloudflare, Inc.
+Licensed under the Apache License, Version 2.0. A copy of the licence is in
+testdata/cloudflare/LICENSE.
+
+- The JSON files in testdata/cloudflare are copied unmodified from commit
+  49cef4476146e1651908b3ef560b4538f49d96ac, the commit of the web-bot-auth
+  crate 0.9.0.
+- The cases in testdata/differential/corpus.json whose source names a file in
+  testdata/cloudflare hold the signed requests of those files, with their keys
+  reduced to the public members.
+- conformance_test.go holds request vectors from commit c9e5a23, from
+  web_bot_auth_architecture_v1.json and web_bot_auth_architecture_v2.json.
+- Tests in internal/wba port test cases of the web-bot-auth crate 0.9.0 from
+  Rust to Go. Their comments name the crate's tests.
+- The handling of Signature-Agent, the selection of one signature, and the
+  coverage rules in internal/wba/agent.go and internal/wba/verify.go follow
+  the web-bot-auth crate 0.9.0 and were written in Go for Aegis.
+
+
+ParallaxGrain/webbotauth-negative-vectors
+https://github.com/ParallaxGrain/webbotauth-negative-vectors
+
+conformance_test.go holds the requests of this set at commit b786dd8. The set
+is dedicated to the public domain under CC0 1.0.

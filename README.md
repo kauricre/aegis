@@ -810,5 +810,11 @@ including `Signature`.
 
 ## License
 
-AGPL-3.0, because Aegis builds on [samesame](https://github.com/TecharoHQ/samesame),
-which is AGPL-3.0. See [LICENSE](LICENSE).
+AGPL-3.0. See [LICENSE](LICENSE).
+
+The verification code in `internal/wba` is copied from
+[samesame](https://github.com/TecharoHQ/samesame) v1.0.0, which is AGPL-3.0,
+and changed for Aegis. Test vectors, ported tests and the rules for
+`Signature-Agent`, signature selection and coverage come from Cloudflare's
+[web-bot-auth](https://github.com/cloudflare/web-bot-auth), which is
+Apache-2.0. [NOTICE](NOTICE) lists what comes from where.
