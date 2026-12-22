@@ -51,14 +51,13 @@ var fetchers, nonceStores = caddy.NewUsagePool(), caddy.NewUsagePool()
 // {web_bot_auth.*} placeholders and to a web_bot_auth object in the request's
 // access log line, and passes the request on unless the mode blocks it. Every
 // setting is optional: an absent mode is observe, an absent identity_header
-// removes and sets no header, and any other absent setting keeps samesame's
-// default.
+// removes and sets no header, and any other absent setting keeps its default.
 //
 // Handlers with the same key discovery settings share one cache of key
 // directories, and handlers without nonce_store and with the same max_nonces
 // share the nonces they remember, also across config reloads. Handlers whose
 // nonce_store modules return the same NonceStoreKey share nonces too. An
-// absent setting counts as different from one set to samesame's default.
+// absent setting counts as different from one set to its default.
 type Handler struct {
 	// Which requests are blocked: observe, the default, blocks none; enforce
 	// blocks invalid requests, with the status code the verifier suggests; require
@@ -515,11 +514,11 @@ func (h *Handler) Validate() error {
 		}
 	}
 
-	minTTL, minName := wba.DefaultMinTTL, "samesame's default min_ttl"
+	minTTL, minName := wba.DefaultMinTTL, "the default min_ttl"
 	if h.MinTTL != nil {
 		minTTL, minName = time.Duration(*h.MinTTL), "min_ttl"
 	}
-	maxTTL, maxName := wba.DefaultMaxTTL, "samesame's default max_ttl"
+	maxTTL, maxName := wba.DefaultMaxTTL, "the default max_ttl"
 	if h.MaxTTL != nil {
 		maxTTL, maxName = time.Duration(*h.MaxTTL), "max_ttl"
 	}
@@ -631,7 +630,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 			_ = wba.WriteChallenge(w, wba.ChallengeOptions{})
 		}
 		// handle_errors routes can show this error's text in a response, so
-		// it carries no samesame error text, which can quote the client's
+		// it carries no wba error text, which can quote the client's
 		// Signature-Agent header.
 		return caddyhttp.Error(status, fmt.Errorf("blocked %s request: %s", outcome, reason))
 	}
