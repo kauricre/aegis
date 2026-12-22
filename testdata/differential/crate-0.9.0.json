@@ -1,0 +1,85 @@
+{"error":"unsupported algorithm: RsaPssSha512","name":"Cloudflare architecture_v2 rsa-pss sig1","pass":false}
+{"error":"unsupported algorithm: RsaPssSha512","name":"Cloudflare architecture_v2 rsa-pss sig2","pass":false}
+{"error":"","name":"Cloudflare architecture_v2 ed25519 sig1","pass":true}
+{"error":"","name":"Cloudflare architecture_v2 ed25519 sig2","pass":true}
+{"error":"","name":"Cloudflare architecture_v2 ml-dsa-44 sig1","pass":true}
+{"error":"","name":"Cloudflare architecture_v2 ml-dsa-44 sig2","pass":true}
+{"error":"","name":"Cloudflare dual_signature_v1 ed25519-ml-dsa-44","pass":true}
+{"error":"","name":"Cloudflare dual_signature_v1 ed25519-ml-dsa-44-signature-agent","pass":true}
+{"error":"","name":"keyed dictionary member","pass":true}
+{"error":"","name":"dictionary member covered bare","pass":true}
+{"error":"","name":"two dictionary members covered bare","pass":true}
+{"error":"","name":"legacy string covered bare","pass":true}
+{"error":"lookup error: component not found: HTTP(HTTPField { name: \"signature-agent\", parameters: HTTPFieldParametersSet([Key(\"agent\")]) })","name":"legacy string covered with a key","pass":false}
+{"error":"","name":"legacy string on two lines covered bare","pass":true}
+{"error":"","name":"member with a path","pass":true}
+{"error":"","name":"member that is the well-known URL","pass":true}
+{"error":"","name":"member with a query","pass":true}
+{"error":"","name":"origin without a well-known key directory","pass":true}
+{"error":"","name":"member with type=cimd","pass":true}
+{"error":"parsing error: Signed `Signature-Agent` resolved to no supported discovery URIs","name":"member with another parameter","pass":false}
+{"error":"lookup error: component not found: HTTP(HTTPField { name: \"signature-agent\", parameters: HTTPFieldParametersSet([Key(\"agent\")]) })","name":"covered member missing from the header","pass":false}
+{"error":"parsing error: Failed to parse `Signature-Agent`: Signature-Agent must use https","name":"member that is not https","pass":false}
+{"error":"","name":"member with userinfo","pass":true}
+{"error":"","name":"member with a fragment","pass":true}
+{"error":"parsing error: Web Bot Auth signature must cover `Signature-Agent`","name":"Signature-Agent not covered","pass":false}
+{"error":"parsing error: Web Bot Auth signature must cover `Signature-Agent`","name":"signature-agent covered with key=?1","pass":false}
+{"error":"parsing error: Web Bot Auth signature must cover `Signature-Agent`","name":"signature-agent covered with key and tr","pass":false}
+{"error":"parsing error: Failed to parse `Signature-Agent`: structured fields: expected start of key ('a'-'z' or '*') at index 0","name":"legacy and dictionary lines mixed","pass":false}
+{"error":"","name":"later member replaces an earlier one","pass":true}
+{"error":"","name":"two members covered, the label's wins","pass":true}
+{"error":"parsing error: Signature must cover its own `Signature-Agent` member","name":"two members covered, neither the label","pass":false}
+{"error":"","name":"no Signature-Agent","pass":true}
+{"error":"","name":"key served for another agent","pass":true}
+{"error":"","name":"kid that is not the thumbprint at the well-known URL","pass":true}
+{"error":"","name":"kid that is not the thumbprint at another URL","pass":true}
+{"error":"parsing error: duplicate label in `Signature-Input`","name":"label repeated in Signature-Input on one line","pass":false}
+{"error":"parsing error: duplicate label in `Signature`","name":"label repeated in Signature on two lines","pass":false}
+{"error":"parsing error: duplicate label in `Signature-Input`","name":"label of another signature repeated","pass":false}
+{"error":"parsing error: duplicate covered component","name":"@authority covered twice","pass":false}
+{"error":"parsing error: duplicate covered component","name":"field covered twice in two cases","pass":false}
+{"error":"parsing error: duplicate covered component","name":"@authority covered twice, once with req=?0","pass":false}
+{"error":"","name":"component covered twice by a signature not selected","pass":true}
+{"error":"","name":"ML-DSA-44 and Ed25519, default algorithms","pass":true}
+{"error":"","name":"ML-DSA-44 and Ed25519, only ed25519 accepted","pass":true}
+{"error":"signature verification failed: ml-dsa-44 signature verification failed","name":"bad ML-DSA-44 beside a good Ed25519","pass":false}
+{"error":"","name":"bad ML-DSA-44 beside a good Ed25519, ed25519 preferred","pass":true}
+{"error":"parsing error: Ambiguous signatures: multiple web-bot-auth signatures share the highest-precedence algorithm","name":"two Ed25519 signatures","pass":false}
+{"error":"parsing error: Ambiguous signatures: multiple web-bot-auth signatures include an unspecified algorithm","name":"one signature with alg and one without","pass":false}
+{"error":"","name":"Ed25519 beside an alg not accepted","pass":true}
+{"error":"unsupported algorithm: RsaPssSha512","name":"lone alg not accepted","pass":false}
+{"error":"parsing error: No signature matches allowed algorithms","name":"lone unknown alg","pass":false}
+{"error":"","name":"tie below the preferred alg","pass":true}
+{"error":"","name":"alg not a String on a signature that is not web-bot-auth","pass":true}
+{"error":"","name":"keyid not a String on a signature that is not web-bot-auth","pass":true}
+{"error":"","name":"Signature-Input member that is not an inner list","pass":true}
+{"error":"","name":"signature that is not web-bot-auth without a Signature member","pass":true}
+{"error":"parsing error: `alg` parameter must be a string","name":"alg not a String","pass":false}
+{"error":"parsing error: No matching label and signature base found","name":"no web-bot-auth tag","pass":false}
+{"error":"algorithm mismatch","name":"alg that is not the key's","pass":false}
+{"error":"","name":"@target-uri covered","pass":true}
+{"error":"parsing error: Web Bot Auth signature must cover @authority or @target-uri","name":"neither @authority nor @target-uri covered","pass":false}
+{"error":"parsing error: Web Bot Auth signature must cover @authority or @target-uri","name":"only @authority;req covered","pass":false}
+{"error":"","name":"nested signature covered in full","pass":true}
+{"error":"parsing error: Signature must cover `Signature-Input` member inner","name":"nested signature without its Signature-Input member","pass":false}
+{"error":"parsing error: Signature must cover every component of `Signature-Input` member inner","name":"nested signature with a component not covered","pass":false}
+{"error":"parsing error: Signature must cover `Signature-Input` member inner","name":"nested signature with req=?0 beside key","pass":false}
+{"error":"parsing error: Web Bot Auth signature requires keyid, tag, created, and expires parameters","name":"no keyid","pass":false}
+{"error":"parsing error: Web Bot Auth signature requires keyid, tag, created, and expires parameters","name":"no expires","pass":false}
+{"error":"","name":"checked at created","pass":true}
+{"error":"web bot auth error: created in the future","name":"checked 30 seconds before created","pass":false}
+{"error":"","name":"checked a second before expires","pass":true}
+{"error":"web bot auth error: signature is expired","name":"checked at expires","pass":false}
+{"error":"web bot auth error: signature is expired","name":"checked 30 seconds after expires","pass":false}
+{"error":"","name":"valid for two days","pass":true}
+{"error":"web bot auth error: created in the future","name":"expires before created","pass":false}
+{"error":"web bot auth error: created in the future","name":"created not an Integer","pass":false}
+{"error":"","name":"Ed25519 without alg","pass":true}
+{"error":"","name":"ML-DSA-44 without alg","pass":true}
+{"error":"unsupported algorithm: Ed25519","name":"without alg, the key's algorithm not accepted","pass":false}
+{"error":"","name":"ML-DSA-44 signature","pass":true}
+{"error":"signature verification failed: ed25519 signature verification failed","name":"tampered signature","pass":false}
+{"error":"no such key","name":"keyid not in the key directory","pass":false}
+{"error":"","name":"published test key","pass":true}
+{"error":"","name":"plain HTTP","pass":true}
+{"error":"","name":"keyed dictionary member, sent again","pass":true}
