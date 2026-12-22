@@ -25,8 +25,8 @@ var (
 
 // Key is a public key from a key directory.
 type Key struct {
-	// ID is the base64url JWK SHA-256 thumbprint (RFC 7638, RFC 8037). A
-	// signature's keyid parameter must match it.
+	// ID is the base64url JWK SHA-256 thumbprint (RFC 7638, RFC 8037, RFC
+	// 9964). A signature's keyid parameter must match it.
 	ID string
 
 	// JWK is the public key.
@@ -81,7 +81,7 @@ func NewKey(k jwk.Key) (Key, error) {
 // isPrivate reports whether k carries private key material.
 func isPrivate(k jwk.Key) bool {
 	switch k.(type) {
-	case jwk.RSAPrivateKey, jwk.ECDSAPrivateKey, jwk.OKPPrivateKey:
+	case jwk.RSAPrivateKey, jwk.ECDSAPrivateKey, jwk.OKPPrivateKey, jwk.AKPPrivateKey:
 		return true
 	}
 	return false
@@ -104,8 +104,8 @@ type DirectoryOptions struct {
 	// Section 6.7). Zero means DefaultMaxKeys.
 	MaxKeys int
 
-	// AllowTestKeys accepts the published RFC 9421 test keys. Only tests
-	// should set this (protocol draft Section 6.8).
+	// AllowTestKeys accepts the published test keys. Only tests should set
+	// this (protocol draft Section 6.8).
 	AllowTestKeys bool
 }
 

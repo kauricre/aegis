@@ -60,6 +60,12 @@ HTTP, a signed request gets `invalid` with reason `insecure_transport`; for a
 server in front of Caddy that ends HTTPS, see
 [Caddy behind another HTTPS server](#caddy-behind-another-https-server).
 
+Aegis verifies signatures made with these keys: Ed25519, ML-DSA-44, RSA-PSS
+SHA-512 with at least 2048 bits, ECDSA P-256 and ECDSA P-384. An ML-DSA-44
+key is a JWK with `"kty":"AKP"` and `"alg":"ML-DSA-44"`. Aegis ignores any
+other key in a key directory, such as an ML-DSA-65 key, so a signature made
+with it gets `unverified` with reason `key_unknown`.
+
 `verified` says which agent signed a request, not that the agent is one to
 trust: anyone who serves a key directory over HTTPS can sign requests that get
 `verified`. Grant access by the full `{web_bot_auth.agent}`, as here. Route on

@@ -18,6 +18,7 @@ section for that version. Merging the pull request tags the release.
 - A `Signature-Agent` value with an uppercase host, a `:443` port or, on an origin, a query now verifies, with the host lowercased and `:443` dropped in `{web_bot_auth.agent}`; it used to get `unverified` with reason `key_unknown`.
 - A signature that covers two `Signature-Agent` members is attributed to the one named like its label; it used to get `invalid` with reason `profile`.
 - A bare `"signature-agent"` component verifies when the header holds one member without a parameter; it used to get `invalid` with reason `profile`.
+- Signatures with `alg="ml-dsa-44"` verify against ML-DSA-44 keys, published as JWKs with `"kty":"AKP"` and `"alg":"ML-DSA-44"`; such signatures used to get `unverified` with reason `key_unknown`.
 
 ### Changed
 
