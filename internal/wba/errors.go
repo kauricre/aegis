@@ -57,6 +57,9 @@ var (
 	ErrReplay             = errors.New("samesame: nonce already used")
 	ErrNonceStore         = errors.New("samesame: nonce store unavailable")
 	ErrTooManySignatures  = errors.New("samesame: too many signatures")
+
+	ErrAmbiguous            = errors.New("wba: several signatures cannot be told apart")
+	ErrUnsupportedAlgorithm = errors.New("wba: algorithm not accepted")
 )
 
 // VerifyError describes why a request did not verify.

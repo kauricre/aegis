@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -114,6 +115,12 @@ type Handler struct {
 	// The most Web Bot Auth signatures one request may carry. A request with
 	// more gets invalid.
 	MaxSignatures *int `json:"max_signatures,omitempty"`
+
+	// The signature algorithms accepted, most preferred first, from
+	// ml-dsa-44, ed25519, rsa-pss-sha512, ecdsa-p256-sha256 and
+	// ecdsa-p384-sha384. Of several signatures on a request, the one whose
+	// algorithm comes first is checked. When unset, ml-dsa-44 and ed25519.
+	Algorithms []string `json:"algorithms,omitempty"`
 
 	// The most nonces remembered at once to detect replays, across all
 	// agents.
@@ -415,6 +422,7 @@ func (h *Handler) options() (fetcher wba.FetcherOptions, verifier wba.VerifierOp
 		MaxValidity:   time.Duration(deref(h.MaxValidity)),
 		ClockSkew:     time.Duration(deref(h.ClockSkew)),
 		MaxSignatures: deref(h.MaxSignatures),
+		Algorithms:    h.Algorithms,
 	}, deref(h.MaxNonces)
 }
 
@@ -456,8 +464,9 @@ func fromTrustedProxy(r *http.Request) bool {
 }
 
 // Validate rejects an unknown mode, a zero or negative number, which wba
-// would replace with its default, and a min_ttl greater than max_ttl, under
-// which every key directory would stay fresh for max_ttl.
+// would replace with its default, an empty, unknown or repeated algorithm in
+// algorithms, and a min_ttl greater than max_ttl, under which every key
+// directory would stay fresh for max_ttl.
 func (h *Handler) Validate() error {
 	switch h.Mode {
 	case "", "observe", "enforce", "require":
@@ -488,6 +497,22 @@ func (h *Handler) Validate() error {
 	}
 	if !hasStore && h.NonceStoreTimeout != nil {
 		return errors.New("nonce_store_timeout needs nonce_store")
+	}
+
+	// JSON "algorithms": [] decodes to an empty list, which wba would
+	// replace with its default.
+	if h.Algorithms != nil && len(h.Algorithms) == 0 {
+		return errors.New("algorithms must name at least one algorithm")
+	}
+	for i, name := range h.Algorithms {
+		switch name {
+		case wba.AlgMLDSA44, wba.AlgEd25519, wba.AlgRSAPSSSHA512, wba.AlgECDSAP256SHA256, wba.AlgECDSAP384SHA384:
+		default:
+			return fmt.Errorf("algorithms must be among ml-dsa-44, ed25519, rsa-pss-sha512, ecdsa-p256-sha256 and ecdsa-p384-sha384, not %q", name)
+		}
+		if slices.Contains(h.Algorithms[:i], name) {
+			return fmt.Errorf("algorithms names %q twice", name)
+		}
 	}
 
 	minTTL, minName := wba.DefaultMinTTL, "samesame's default min_ttl"
@@ -674,6 +699,10 @@ func reasonOf(err error) string {
 		return "nonce_store"
 	case errors.Is(err, wba.ErrTooManySignatures):
 		return "too_many_signatures"
+	case errors.Is(err, wba.ErrAmbiguous):
+		return "ambiguous"
+	case errors.Is(err, wba.ErrUnsupportedAlgorithm):
+		return "unsupported_algorithm"
 	default:
 		return "other"
 	}

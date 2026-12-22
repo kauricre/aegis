@@ -21,6 +21,8 @@ func TestCaddyfile(t *testing.T) {
 		{"identity_header without a value", "web_bot_auth {\n\t\tidentity_header\n\t}", true},
 		{"identity_header with two values", "web_bot_auth {\n\t\tidentity_header Web-Bot-Auth-Agent X-Agent\n\t}", true},
 		{"allowed_hosts without a host", "web_bot_auth {\n\t\tallowed_hosts\n\t}", true},
+		{"algorithms without a name", "web_bot_auth {\n\t\talgorithms\n\t}", true},
+		{"algorithms with names", "web_bot_auth {\n\t\talgorithms ml-dsa-44 ed25519 rsa-pss-sha512\n\t}", false},
 		{"a setting without a value", "web_bot_auth {\n\t\tfetch_timeout\n\t}", true},
 		{"a setting with two values", "web_bot_auth {\n\t\tfetch_timeout 1s 2s\n\t}", true},
 		{"a duration that does not parse", "web_bot_auth {\n\t\tfetch_timeout soon\n\t}", true},

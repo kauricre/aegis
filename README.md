@@ -61,7 +61,9 @@ server in front of Caddy that ends HTTPS, see
 [Caddy behind another HTTPS server](#caddy-behind-another-https-server).
 
 Aegis verifies signatures made with these keys: Ed25519, ML-DSA-44, RSA-PSS
-SHA-512 with at least 2048 bits, ECDSA P-256 and ECDSA P-384. An ML-DSA-44
+SHA-512 with at least 2048 bits, ECDSA P-256 and ECDSA P-384. By default it
+accepts only ML-DSA-44 and Ed25519, as Cloudflare's `web-bot-auth` crate
+does; the others need [`algorithms`](#signatures-and-algorithms). An ML-DSA-44
 key is a JWK with `"kty":"AKP"` and `"alg":"ML-DSA-44"`. Aegis ignores any
 other key in a key directory, such as an ML-DSA-65 key, so a signature made
 with it gets `unverified` with reason `key_unknown`.
@@ -155,12 +157,15 @@ headers and logs:
 Reason codes: `no_signature`, `malformed`, `insecure_transport`, `profile`,
 `not_yet_valid`, `expired`, `validity_too_long`, `bad_signature`,
 `key_unknown`, `discovery_failed`, `nonce_required`, `replay`, `nonce_store`,
-`too_many_signatures`, and `other` for an error this version of Aegis does not
-know.
+`too_many_signatures`, `ambiguous`, `unsupported_algorithm`, and `other` for an
+error this version of Aegis does not know. `ambiguous` and
+`unsupported_algorithm` are explained under
+[Signatures and algorithms](#signatures-and-algorithms).
 
 Besides signature headers that do not parse, `malformed` covers a signature
 label that appears twice in `Signature-Input` or in `Signature`, on one line or
-across lines, and a signature that covers the same component twice.
+across lines, and a signature that covers the same component twice, when it
+is the one Aegis checks.
 
 To route one agent, match the full URL of its key directory:
 
@@ -226,6 +231,49 @@ member that is not a String, or has a member without a parameter that is not
 an `https` URL with a host gets `invalid` with reason `malformed`.
 
 What each value costs in downloads is under [Settings](#settings).
+
+## Signatures and algorithms
+
+`algorithms` lists the signature algorithms Aegis accepts, most preferred
+first. The names are `ml-dsa-44`, `ed25519`, `rsa-pss-sha512`,
+`ecdsa-p256-sha256` and `ecdsa-p384-sha384`, and the default is
+`ml-dsa-44 ed25519`, the default of Cloudflare's `web-bot-auth` crate 0.9.0.
+An agent that signs with RSA-PSS or ECDSA verifies only where its algorithm is
+listed:
+
+```caddyfile
+web_bot_auth {
+	algorithms ml-dsa-44 ed25519 rsa-pss-sha512
+}
+```
+
+A request can carry several Web Bot Auth signatures, for example an ML-DSA-44
+and an Ed25519 one from an agent that moves to ML-DSA-44. Aegis checks
+exactly one of them, chosen as the crate chooses, and the request gets that
+signature's outcome:
+
+- A signature whose `alg` parameter names an algorithm that `algorithms` does not list is left out.
+- When one signature is left, Aegis checks it, with or without `alg`.
+- When several are left, Aegis checks the one whose `alg` comes first in `algorithms`. If any of them has no `alg`, or two share that first algorithm, the request gets `invalid` with reason `ambiguous`, which `enforce` and `require` block with `403`.
+- When none is left, the request gets `unverified` with reason `unsupported_algorithm`, which only `require` blocks, with a challenge.
+
+`max_signatures` counts the signatures before one is chosen. The others are
+never checked, so one that is broken in itself, such as one that covers a
+component twice, does not change the outcome. Problems in the signature
+headers as a whole still make the request `malformed`, whichever signature
+they are in: headers that do not parse, a label repeated in `Signature-Input`
+or `Signature`, a label missing from `Signature`, and an `alg` or `keyid`
+that is not a String.
+
+`alg` is optional: without it, the key's algorithm decides. A signature whose
+`alg` differs from its key's algorithm gets `invalid` with reason `profile`.
+A signature whose key's algorithm `algorithms` does not list gets
+`unverified` with reason `unsupported_algorithm`.
+
+The checked signature must cover `"@authority"` or `"@target-uri"` without
+parameters. A signature that covers another one, as `"signature";key="x"`,
+must also cover `"signature-input";key="x"` and every component that `x`
+covers. Otherwise it gets `invalid` with reason `profile`.
 
 ## Modes
 
@@ -324,8 +372,10 @@ header.
 Every setting is optional. `mode` is described in [Modes](#modes),
 `identity_header` in [Identity header](#identity-header), and `nonce_store`
 and `nonce_store_timeout` in [Shared nonce store](#shared-nonce-store).
-`nonce_store_timeout` is applied by Aegis, with a default of its own, `250ms`.
-The others go to the code that checks the signatures, which Aegis copied from
+`nonce_store_timeout` is applied by Aegis, with a default of its own, `250ms`,
+and `algorithms`, described in
+[Signatures and algorithms](#signatures-and-algorithms), has a default of its
+own too, `ml-dsa-44 ed25519`. The others go to the code that checks the signatures, which Aegis copied from
 [samesame](https://github.com/TecharoHQ/samesame) v1.0.0, and an absent one
 keeps samesame's default.
 
@@ -345,6 +395,7 @@ web_bot_auth {
 	max_validity           <duration>
 	clock_skew             <duration>
 	max_signatures         <n>
+	algorithms             <name...>
 	max_nonces             <n>
 	nonce_store            <name> { ... }
 	nonce_store_timeout    <duration>
@@ -364,6 +415,7 @@ web_bot_auth {
 | `max_validity` | the longest time from `created` to `expires` accepted in a signature | `24h` |
 | `clock_skew` | the tolerance applied to `created` and `expires` | `1m` |
 | `max_signatures` | the most signatures one request may carry; a request with more gets `invalid` | `4` |
+| `algorithms` | the signature algorithms accepted, most preferred first; see [Signatures and algorithms](#signatures-and-algorithms) | `ml-dsa-44 ed25519`, set by Aegis |
 | `max_nonces` | the most nonces remembered at once to detect replays, across all agents | `65536` |
 | `nonce_store` | the module that keeps the nonces in place of this instance's memory; see [Shared nonce store](#shared-nonce-store) | memory |
 | `nonce_store_timeout` | how long one `nonce_store` check may take; needs `nonce_store` | `250ms`, set by Aegis |
@@ -371,9 +423,10 @@ web_bot_auth {
 Durations take Caddy's units, such as `30s`, `1h` or `2d`, and sizes take
 units such as `64KiB` or `1MB`. Zero and negative values fail config load, and
 so does a `min_ttl` greater than `max_ttl`, where an absent one counts as
-samesame's default. In JSON config, the settings are fields of the
+samesame's default, and an `algorithms` that is empty or has a name it does
+not know or names twice. In JSON config, the settings are fields of the
 `web_bot_auth` handler with the same names; `max_directory_size` is in bytes,
-and `nonce_store` is an object that names the module in `store`, next to the
+`algorithms` is a list of strings, and `nonce_store` is an object that names the module in `store`, next to the
 module's own settings: `"nonce_store": {"store": "<name>", ...}`.
 
 A stale key directory is downloaded again when a signed request names it.
@@ -394,7 +447,8 @@ All `web_bot_auth` directives with the same key discovery settings, in any
 site, share one cache of downloaded key directories. Those settings are
 `allowed_hosts`, `fetch_timeout`, `max_directory_size`, `ttl`, `min_ttl`,
 `max_ttl`, `negative_ttl`, `max_cache_entries` and `max_concurrent_fetches`.
-An agent's key directory is then downloaded once for all of them, and
+`algorithms` is not one of them and does not keep directives from sharing
+nonces either. An agent's key directory is then downloaded once for all of them, and
 `max_cache_entries` and `max_concurrent_fetches` limit them together. A config
 reload keeps the cache when a directive of the new config has the same
 settings, so the reload makes no agent wait for a new download. Settings are
