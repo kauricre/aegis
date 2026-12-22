@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -89,6 +91,12 @@ type VerifierOptions struct {
 	// examined. Zero means DefaultMaxSignatures.
 	MaxSignatures int
 
+	// Algorithms are the algorithms accepted, most preferred first. Of
+	// several signatures, the one whose alg comes first here is verified.
+	// Empty means AlgMLDSA44 then AlgEd25519, the default of Cloudflare's
+	// web-bot-auth crate 0.9.0.
+	Algorithms []string
+
 	// NonceStore, when set, rejects signatures whose nonce was already seen.
 	NonceStore NonceStore
 
@@ -153,6 +161,9 @@ func NewVerifier(opts VerifierOptions) (*Verifier, error) {
 	if opts.MaxSignatures <= 0 {
 		opts.MaxSignatures = DefaultMaxSignatures
 	}
+	if len(opts.Algorithms) == 0 {
+		opts.Algorithms = []string{AlgMLDSA44, AlgEd25519}
+	}
 	if opts.Scheme == nil {
 		opts.Scheme = func(r *http.Request) string {
 			if r.TLS != nil {
@@ -187,10 +198,9 @@ func NewVerifier(opts VerifierOptions) (*Verifier, error) {
 	return &Verifier{opts: opts, static: static}, nil
 }
 
-// Verify checks the web-bot-auth signatures on r. It returns the first
-// signature that verifies. Otherwise it returns a *VerifyError: if any
-// signature is invalid the error's outcome is OutcomeInvalid, else it is
-// OutcomeUnverified.
+// Verify checks the web-bot-auth signatures on r. It selects one of them as
+// selectSignature describes and verifies only that one. When it does not
+// verify, Verify returns a *VerifyError that says why.
 func (v *Verifier) Verify(r *http.Request) (*Result, error) {
 	if len(r.Header.Values("Signature-Input")) == 0 && len(r.Header.Values("Signature")) == 0 {
 		return nil, unverified("", ErrNoSignature)
@@ -208,6 +218,8 @@ func (v *Verifier) Verify(r *http.Request) (*Result, error) {
 		return nil, invalid("", err)
 	}
 
+	// httpsign also fails here when any signature has an alg that is not a
+	// String.
 	all, err := httpsign.RequestDetailsListByTag(r, TagWebBotAuth)
 	if err != nil {
 		return nil, invalid("", fmt.Errorf("%w: %w", ErrMalformedSignature, err))
@@ -224,25 +236,63 @@ func (v *Verifier) Verify(r *http.Request) (*Result, error) {
 		return nil, invalid("", err)
 	}
 
-	// Protocol draft Section 5.2.2: verify each signature independently.
-	var firstInvalid, firstUnverified *VerifyError
-	for _, details := range all {
-		res, verr := v.verifyOne(r, sigInputs, agent, details)
-		if verr == nil {
-			return res, nil
+	details, verr := selectSignature(sigInputs, all, v.opts.Algorithms)
+	if verr != nil {
+		return nil, verr
+	}
+	res, verr := v.verifyOne(r, sigInputs, agent, details)
+	if verr != nil {
+		return nil, verr
+	}
+	return res, nil
+}
+
+// selectSignature picks the one web-bot-auth signature of all to verify, as
+// parse_with_algorithms of Cloudflare's web-bot-auth crate 0.9.0 does. A
+// signature whose alg is not in algorithms is no candidate. A lone candidate
+// is selected with or without alg. Of several, each must have an alg, and the
+// one whose alg comes first in algorithms is selected unless another shares
+// it. The crate looks at no rank below the best, so a tie there is never
+// reached.
+func selectSignature(sigInputs *httpsfv.Dictionary, all []*httpsign.MessageDetails, algorithms []string) (*httpsign.MessageDetails, *VerifyError) {
+	type candidate struct {
+		details *httpsign.MessageDetails
+		rank    int // -1 without alg
+	}
+	var candidates []candidate
+	for _, d := range all {
+		m, _ := sigInputs.Get(d.Label)
+		list, ok := m.(httpsfv.InnerList)
+		if !ok {
+			return nil, invalid(d.Label, fmt.Errorf("%w: no Signature-Input for %q", ErrMalformedSignature, d.Label))
 		}
-		switch {
-		case verr.Outcome == OutcomeInvalid && firstInvalid == nil:
-			firstInvalid = verr
-		case verr.Outcome == OutcomeUnverified && firstUnverified == nil:
-			firstUnverified = verr
+		rank := -1
+		// d.Alg is empty both without alg and with alg="", which names no
+		// algorithm.
+		if _, hasAlg := list.Params.Get("alg"); hasAlg {
+			if rank = slices.Index(algorithms, d.Alg); rank < 0 {
+				continue
+			}
 		}
+		candidates = append(candidates, candidate{d, rank})
 	}
 
-	if firstInvalid != nil {
-		return nil, firstInvalid
+	switch len(candidates) {
+	case 0:
+		return nil, unverified("", fmt.Errorf("%w: no signature names one of %s", ErrUnsupportedAlgorithm, strings.Join(algorithms, ", ")))
+	case 1:
+		return candidates[0].details, nil
 	}
-	return nil, firstUnverified
+	for _, c := range candidates {
+		if c.rank < 0 {
+			return nil, invalid("", fmt.Errorf("%w: %d signatures and %q has no alg", ErrAmbiguous, len(candidates), c.details.Label))
+		}
+	}
+	slices.SortStableFunc(candidates, func(a, b candidate) int { return a.rank - b.rank })
+	if candidates[0].rank == candidates[1].rank {
+		return nil, invalid("", fmt.Errorf("%w: %q and %q both have alg %s", ErrAmbiguous, candidates[0].details.Label, candidates[1].details.Label, candidates[0].details.Alg))
+	}
+	return candidates[0].details, nil
 }
 
 // parseSignatureDictionary parses all lines of the Signature or
@@ -363,12 +413,15 @@ func coveredComponents(sigInputs *httpsfv.Dictionary, label string) (covered, er
 		}
 		seen[id] = true
 
-		switch name {
-		case "@authority":
+		// Cloudflare's web-bot-auth crate 0.9.0 counts @authority and
+		// @target-uri only without parameters, which is also how verifyOne
+		// asks httpsign to check them.
+		switch {
+		case name == "@authority" && len(item.Params.Names()) == 0:
 			c.authority = true
-		case "@target-uri":
+		case name == "@target-uri" && len(item.Params.Names()) == 0:
 			c.targetURI = true
-		case "signature-agent":
+		case name == "signature-agent":
 			k, keyed := item.Params.Get("key")
 			if keyed {
 				if _, ok := k.(string); !ok {
@@ -390,6 +443,65 @@ func coveredComponents(sigInputs *httpsfv.Dictionary, label string) (covered, er
 	}
 
 	return c, nil
+}
+
+// checkNestedCoverage applies check_nested_coverage of Cloudflare's
+// web-bot-auth crate 0.9.0 to the signature labelled label. When it covers
+// another signature X as "signature";key="X", it must also cover X's
+// Signature-Input member and every component X covers, or X's own covered
+// components would go unsigned by it.
+func checkNestedCoverage(sigInputs *httpsfv.Dictionary, label string) error {
+	// coveredComponents has already checked that label's member is an inner
+	// list.
+	m, _ := sigInputs.Get(label)
+	outer, _ := m.(httpsfv.InnerList)
+	for _, item := range outer.Items {
+		name, _ := item.Value.(string)
+		if !strings.EqualFold(name, "signature") || !slices.Equal(item.Params.Names(), []string{"key"}) {
+			continue
+		}
+		k, _ := item.Params.Get("key")
+		key, ok := k.(string)
+		if !ok {
+			continue
+		}
+
+		m, _ := sigInputs.Get(key)
+		inner, ok := m.(httpsfv.InnerList)
+		if !ok {
+			return fmt.Errorf("%w: covered signature %q has no Signature-Input inner list", ErrProfile, key)
+		}
+		input := httpsfv.NewItem("signature-input")
+		input.Params.Add("key", key)
+		if !containsItem(outer.Items, input) {
+			return fmt.Errorf("%w: covered signature %q without its Signature-Input member", ErrProfile, key)
+		}
+		for _, c := range inner.Items {
+			if !containsItem(outer.Items, c) {
+				return fmt.Errorf("%w: covered signature %q has a component that is not covered", ErrProfile, key)
+			}
+		}
+	}
+	return nil
+}
+
+// containsItem reports whether items holds want. Items compare as in
+// Cloudflare's web-bot-auth crate 0.9.0, whose parameters compare as sets.
+func containsItem(items []httpsfv.Item, want httpsfv.Item) bool {
+	return slices.ContainsFunc(items, func(it httpsfv.Item) bool {
+		names := it.Params.Names()
+		if !reflect.DeepEqual(it.Value, want.Value) || len(names) != len(want.Params.Names()) {
+			return false
+		}
+		for _, n := range names {
+			got, _ := it.Params.Get(n)
+			wanted, ok := want.Params.Get(n)
+			if !ok || !reflect.DeepEqual(got, wanted) {
+				return false
+			}
+		}
+		return true
+	})
 }
 
 // signedMember returns the Signature-Agent member that the signature labelled
@@ -431,6 +543,9 @@ func (v *Verifier) verifyOne(r *http.Request, sigInputs *httpsfv.Dictionary, age
 	if !cov.authority && !cov.targetURI {
 		return nil, invalid(label, fmt.Errorf("%w: neither @authority nor @target-uri is covered", ErrProfile))
 	}
+	if err := checkNestedCoverage(sigInputs, label); err != nil {
+		return nil, invalid(label, err)
+	}
 	member, agentKey, keyed, err := signedMember(agent, label, cov)
 	if err != nil {
 		return nil, invalid(label, err)
@@ -462,6 +577,14 @@ func (v *Verifier) verifyOne(r *http.Request, sigInputs *httpsfv.Dictionary, age
 		key.newVerifier, key.alg = k.newVerifier, k.alg
 	}
 	newV, alg := key.newVerifier, key.alg
+	// The key's own algorithm decides how the signature is checked, so alg
+	// is optional, as in Cloudflare's web-bot-auth crate 0.9.0.
+	if !slices.Contains(v.opts.Algorithms, alg) {
+		return nil, unverified(label, fmt.Errorf("%w: key algorithm %s", ErrUnsupportedAlgorithm, alg))
+	}
+	if d.Alg != "" && d.Alg != alg {
+		return nil, invalid(label, fmt.Errorf("%w: alg %s is not the key's algorithm %s", ErrProfile, d.Alg, alg))
+	}
 
 	fields := httpsign.NewFields()
 	if cov.authority {
@@ -481,9 +604,6 @@ func (v *Verifier) verifyOne(r *http.Request, sigInputs *httpsfv.Dictionary, age
 		SetVerifyCreated(false).
 		SetRejectExpired(false).
 		SetAllowedTags([]string{TagWebBotAuth}).
-		// Defense in depth: the resolved key already fixes the algorithm, so
-		// a mismatched alg parameter could not verify anyway.
-		SetAllowedAlgs([]string{alg}).
 		SetKeyID(keyID).
 		SetSchemeFromRequest(v.opts.Scheme)
 

@@ -34,6 +34,7 @@ func parseCaddyfile(h httpcaddyfile.Helper) (caddyhttp.MiddlewareHandler, error)
 //		max_validity           <duration>
 //		clock_skew             <duration>
 //		max_signatures         <n>
+//		algorithms             <name...>
 //		max_nonces             <n>
 //		nonce_store            <name> { ... }
 //		nonce_store_timeout    <duration>
@@ -82,6 +83,12 @@ func (h *Handler) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 			h.ClockSkew, err = arg(d, parseDuration)
 		case "max_signatures":
 			h.MaxSignatures, err = arg(d, strconv.Atoi)
+		case "algorithms":
+			names := d.RemainingArgs()
+			if len(names) == 0 {
+				return d.ArgErr()
+			}
+			h.Algorithms = append(h.Algorithms, names...)
 		case "max_nonces":
 			h.MaxNonces, err = arg(d, strconv.Atoi)
 		case "nonce_store":
