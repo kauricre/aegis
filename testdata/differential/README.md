@@ -7,7 +7,8 @@ answers with those of Cloudflare's [`web-bot-auth`](https://crates.io/crates/web
 ## `corpus.json`
 
 One case per request: method, URL, header lines, the public keys with the URL that serves each, the Unix time at which
-the request is checked, and the accepted algorithms when they are not the default. `TestDifferentialCorpus` in
+the request is checked, the accepted algorithms when they are not the default, and a digest, the hex SHA-256 of the
+case's JSON without the digest. `TestDifferentialCorpus` in
 `differential_corpus_test.go` writes it and fails when the file differs from what it would write. To regenerate it:
 
 ```sh
@@ -21,8 +22,9 @@ generator with fixed keys.
 
 ## `crate-0.9.0.json`
 
-One JSON line per case, in corpus order: the case name, whether the crate verifies the request, and the crate's error
-text when it does not. A local harness that is not in this repository writes it. It depends on `web-bot-auth` 0.9.0
+One JSON line per case, in corpus order: the case name, its digest, whether the crate verifies the request, and the
+crate's error text when it does not. `TestDifferential` fails when a digest is not that of the case in `corpus.json`,
+so the file has to be regenerated whenever the corpus changes. A local harness that is not in this repository writes it. It depends on `web-bot-auth` 0.9.0
 exactly and, for each case:
 
 1. puts every key of the case in a `KeyRing` with `try_import_jwk`, because the crate does not fetch keys. The default
@@ -87,6 +89,7 @@ use web_bot_auth::{ImplementationError, WebBotAuthError, WebBotAuthVerifier};
 #[derive(Deserialize)]
 struct Case {
     name: String,
+    digest: String,
     method: String,
     url: String,
     headers: Vec<(String, String)>,
@@ -212,7 +215,10 @@ fn main() {
             Ok(()) => (true, String::new()),
             Err(error) => (false, error),
         };
-        println!("{}", serde_json::json!({"name": case.name, "pass": pass, "error": error}));
+        println!(
+            "{}",
+            serde_json::json!({"name": case.name, "digest": case.digest, "pass": pass, "error": error})
+        );
     }
 }
 ```

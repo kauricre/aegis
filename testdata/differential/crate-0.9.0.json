@@ -1,85 +1,85 @@
-{"error":"unsupported algorithm: RsaPssSha512","name":"Cloudflare architecture_v2 rsa-pss sig1","pass":false}
-{"error":"unsupported algorithm: RsaPssSha512","name":"Cloudflare architecture_v2 rsa-pss sig2","pass":false}
-{"error":"","name":"Cloudflare architecture_v2 ed25519 sig1","pass":true}
-{"error":"","name":"Cloudflare architecture_v2 ed25519 sig2","pass":true}
-{"error":"","name":"Cloudflare architecture_v2 ml-dsa-44 sig1","pass":true}
-{"error":"","name":"Cloudflare architecture_v2 ml-dsa-44 sig2","pass":true}
-{"error":"","name":"Cloudflare dual_signature_v1 ed25519-ml-dsa-44","pass":true}
-{"error":"","name":"Cloudflare dual_signature_v1 ed25519-ml-dsa-44-signature-agent","pass":true}
-{"error":"","name":"keyed dictionary member","pass":true}
-{"error":"","name":"dictionary member covered bare","pass":true}
-{"error":"","name":"two dictionary members covered bare","pass":true}
-{"error":"","name":"legacy string covered bare","pass":true}
-{"error":"lookup error: component not found: HTTP(HTTPField { name: \"signature-agent\", parameters: HTTPFieldParametersSet([Key(\"agent\")]) })","name":"legacy string covered with a key","pass":false}
-{"error":"","name":"legacy string on two lines covered bare","pass":true}
-{"error":"","name":"member with a path","pass":true}
-{"error":"","name":"member that is the well-known URL","pass":true}
-{"error":"","name":"member with a query","pass":true}
-{"error":"","name":"origin without a well-known key directory","pass":true}
-{"error":"","name":"member with type=cimd","pass":true}
-{"error":"parsing error: Signed `Signature-Agent` resolved to no supported discovery URIs","name":"member with another parameter","pass":false}
-{"error":"lookup error: component not found: HTTP(HTTPField { name: \"signature-agent\", parameters: HTTPFieldParametersSet([Key(\"agent\")]) })","name":"covered member missing from the header","pass":false}
-{"error":"parsing error: Failed to parse `Signature-Agent`: Signature-Agent must use https","name":"member that is not https","pass":false}
-{"error":"","name":"member with userinfo","pass":true}
-{"error":"","name":"member with a fragment","pass":true}
-{"error":"parsing error: Web Bot Auth signature must cover `Signature-Agent`","name":"Signature-Agent not covered","pass":false}
-{"error":"parsing error: Web Bot Auth signature must cover `Signature-Agent`","name":"signature-agent covered with key=?1","pass":false}
-{"error":"parsing error: Web Bot Auth signature must cover `Signature-Agent`","name":"signature-agent covered with key and tr","pass":false}
-{"error":"parsing error: Failed to parse `Signature-Agent`: structured fields: expected start of key ('a'-'z' or '*') at index 0","name":"legacy and dictionary lines mixed","pass":false}
-{"error":"","name":"later member replaces an earlier one","pass":true}
-{"error":"","name":"two members covered, the label's wins","pass":true}
-{"error":"parsing error: Signature must cover its own `Signature-Agent` member","name":"two members covered, neither the label","pass":false}
-{"error":"","name":"no Signature-Agent","pass":true}
-{"error":"","name":"key served for another agent","pass":true}
-{"error":"","name":"kid that is not the thumbprint at the well-known URL","pass":true}
-{"error":"","name":"kid that is not the thumbprint at another URL","pass":true}
-{"error":"parsing error: duplicate label in `Signature-Input`","name":"label repeated in Signature-Input on one line","pass":false}
-{"error":"parsing error: duplicate label in `Signature`","name":"label repeated in Signature on two lines","pass":false}
-{"error":"parsing error: duplicate label in `Signature-Input`","name":"label of another signature repeated","pass":false}
-{"error":"parsing error: duplicate covered component","name":"@authority covered twice","pass":false}
-{"error":"parsing error: duplicate covered component","name":"field covered twice in two cases","pass":false}
-{"error":"parsing error: duplicate covered component","name":"@authority covered twice, once with req=?0","pass":false}
-{"error":"","name":"component covered twice by a signature not selected","pass":true}
-{"error":"","name":"ML-DSA-44 and Ed25519, default algorithms","pass":true}
-{"error":"","name":"ML-DSA-44 and Ed25519, only ed25519 accepted","pass":true}
-{"error":"signature verification failed: ml-dsa-44 signature verification failed","name":"bad ML-DSA-44 beside a good Ed25519","pass":false}
-{"error":"","name":"bad ML-DSA-44 beside a good Ed25519, ed25519 preferred","pass":true}
-{"error":"parsing error: Ambiguous signatures: multiple web-bot-auth signatures share the highest-precedence algorithm","name":"two Ed25519 signatures","pass":false}
-{"error":"parsing error: Ambiguous signatures: multiple web-bot-auth signatures include an unspecified algorithm","name":"one signature with alg and one without","pass":false}
-{"error":"","name":"Ed25519 beside an alg not accepted","pass":true}
-{"error":"unsupported algorithm: RsaPssSha512","name":"lone alg not accepted","pass":false}
-{"error":"parsing error: No signature matches allowed algorithms","name":"lone unknown alg","pass":false}
-{"error":"","name":"tie below the preferred alg","pass":true}
-{"error":"","name":"alg not a String on a signature that is not web-bot-auth","pass":true}
-{"error":"","name":"keyid not a String on a signature that is not web-bot-auth","pass":true}
-{"error":"","name":"Signature-Input member that is not an inner list","pass":true}
-{"error":"","name":"signature that is not web-bot-auth without a Signature member","pass":true}
-{"error":"parsing error: `alg` parameter must be a string","name":"alg not a String","pass":false}
-{"error":"parsing error: No matching label and signature base found","name":"no web-bot-auth tag","pass":false}
-{"error":"algorithm mismatch","name":"alg that is not the key's","pass":false}
-{"error":"","name":"@target-uri covered","pass":true}
-{"error":"parsing error: Web Bot Auth signature must cover @authority or @target-uri","name":"neither @authority nor @target-uri covered","pass":false}
-{"error":"parsing error: Web Bot Auth signature must cover @authority or @target-uri","name":"only @authority;req covered","pass":false}
-{"error":"","name":"nested signature covered in full","pass":true}
-{"error":"parsing error: Signature must cover `Signature-Input` member inner","name":"nested signature without its Signature-Input member","pass":false}
-{"error":"parsing error: Signature must cover every component of `Signature-Input` member inner","name":"nested signature with a component not covered","pass":false}
-{"error":"parsing error: Signature must cover `Signature-Input` member inner","name":"nested signature with req=?0 beside key","pass":false}
-{"error":"parsing error: Web Bot Auth signature requires keyid, tag, created, and expires parameters","name":"no keyid","pass":false}
-{"error":"parsing error: Web Bot Auth signature requires keyid, tag, created, and expires parameters","name":"no expires","pass":false}
-{"error":"","name":"checked at created","pass":true}
-{"error":"web bot auth error: created in the future","name":"checked 30 seconds before created","pass":false}
-{"error":"","name":"checked a second before expires","pass":true}
-{"error":"web bot auth error: signature is expired","name":"checked at expires","pass":false}
-{"error":"web bot auth error: signature is expired","name":"checked 30 seconds after expires","pass":false}
-{"error":"","name":"valid for two days","pass":true}
-{"error":"web bot auth error: created in the future","name":"expires before created","pass":false}
-{"error":"web bot auth error: created in the future","name":"created not an Integer","pass":false}
-{"error":"","name":"Ed25519 without alg","pass":true}
-{"error":"","name":"ML-DSA-44 without alg","pass":true}
-{"error":"unsupported algorithm: Ed25519","name":"without alg, the key's algorithm not accepted","pass":false}
-{"error":"","name":"ML-DSA-44 signature","pass":true}
-{"error":"signature verification failed: ed25519 signature verification failed","name":"tampered signature","pass":false}
-{"error":"no such key","name":"keyid not in the key directory","pass":false}
-{"error":"","name":"published test key","pass":true}
-{"error":"","name":"plain HTTP","pass":true}
-{"error":"","name":"keyed dictionary member, sent again","pass":true}
+{"digest":"4a4be83cfd7f9df8e34be11a5f8d50553e1769f2bfd32c6142ed7367c2dbaa6f","error":"unsupported algorithm: RsaPssSha512","name":"Cloudflare architecture_v2 rsa-pss sig1","pass":false}
+{"digest":"4a80f154fca595058fce97f3023faf14d4fbe6f7e1a00365c768861d6a299386","error":"unsupported algorithm: RsaPssSha512","name":"Cloudflare architecture_v2 rsa-pss sig2","pass":false}
+{"digest":"34aeb804d4c6206b8cc9fc0187a4c7ffa47d8bf7344c4d756637c729a6aa6be3","error":"","name":"Cloudflare architecture_v2 ed25519 sig1","pass":true}
+{"digest":"2d4e2524e5c009d64875193edba778708eb9150ce994d9235a8b0d1f134d3318","error":"","name":"Cloudflare architecture_v2 ed25519 sig2","pass":true}
+{"digest":"fce172951fdb3abf56b2f17fb60b9e068d6be519b8e89f218aa1fba4099da931","error":"","name":"Cloudflare architecture_v2 ml-dsa-44 sig1","pass":true}
+{"digest":"2ad7b8f3629c7ee76378eabec3d776499546a23a8163a93456a9e1e71e5a2a47","error":"","name":"Cloudflare architecture_v2 ml-dsa-44 sig2","pass":true}
+{"digest":"c4b8e49406dee9da4f69459cfb5333a0560ca6fc42f507a1b2e2ed00cd38047d","error":"","name":"Cloudflare dual_signature_v1 ed25519-ml-dsa-44","pass":true}
+{"digest":"4a333705b714f9c0fb02bdaa1ff3a88b4830b0d0292599768c1d12e038ab384a","error":"","name":"Cloudflare dual_signature_v1 ed25519-ml-dsa-44-signature-agent","pass":true}
+{"digest":"ab072a54d909fbe5ea4f010d7a98843f91125a90350fc105da2f35db1d43c52c","error":"","name":"keyed dictionary member","pass":true}
+{"digest":"7fd94be412d621b7f0e532c48f3a1f0d909d29666a6e806694ac5ace37e93a80","error":"","name":"dictionary member covered bare","pass":true}
+{"digest":"3c067be13204c2b9c05bb66ccb08d9df643b04565fd38dccee9745b62a43990c","error":"","name":"two dictionary members covered bare","pass":true}
+{"digest":"457552dad3e64451b89c4747c048edb8b90759c6a7cd2a9ad1c69f0bf1c99eb3","error":"","name":"legacy string covered bare","pass":true}
+{"digest":"1b759e1e87e26bf8257932435c60856f3f3b13bca079330672846ca06bae43bd","error":"lookup error: component not found: HTTP(HTTPField { name: \"signature-agent\", parameters: HTTPFieldParametersSet([Key(\"agent\")]) })","name":"legacy string covered with a key","pass":false}
+{"digest":"6c8d09fdfc5d45387e4e75f1cf7ffe39f06f728a3ec7d2376d1e6a729bdff962","error":"","name":"legacy string on two lines covered bare","pass":true}
+{"digest":"4e8289be87d35d1621d6622ec34e45bac575390ecf00f272e7156c0ad969648f","error":"","name":"member with a path","pass":true}
+{"digest":"22e141b5007aa07553576e973cdf9d01323eedb086e2b314f1ee5ed2def62b3d","error":"","name":"member that is the well-known URL","pass":true}
+{"digest":"eb9273bbe3795e5269c0f1a3c165914e31c95f8144d51214dc326885d32dc593","error":"","name":"member with a query","pass":true}
+{"digest":"f9a36814e5ccccd185140ff740de540d58cb7f724f5f60613a674501632064c1","error":"","name":"origin without a well-known key directory","pass":true}
+{"digest":"2eaa742e128c0eeab9f001527b785b5b8c28645d61795f7afe9216efc9affb95","error":"","name":"member with type=cimd","pass":true}
+{"digest":"19b33f3b796558ae5b70cbade8d3179dd19be7df9b9c71902a74b1bbe6339913","error":"parsing error: Signed `Signature-Agent` resolved to no supported discovery URIs","name":"member with another parameter","pass":false}
+{"digest":"aced7c1cd2affd55c9607e0882f1c6801d0a501aee79f4f52f7d3904afd14cf9","error":"lookup error: component not found: HTTP(HTTPField { name: \"signature-agent\", parameters: HTTPFieldParametersSet([Key(\"agent\")]) })","name":"covered member missing from the header","pass":false}
+{"digest":"5499fd9534c6790b078dcfb8827924795684696f81d605574ab198bb20e23a4d","error":"parsing error: Failed to parse `Signature-Agent`: Signature-Agent must use https","name":"member that is not https","pass":false}
+{"digest":"b4745cfe35e8c9d0debfd1b2f1e897320365c585dab85e3be225e76945a762f9","error":"","name":"member with userinfo","pass":true}
+{"digest":"51e5473fc49fd83abe6b16a47a55e76d0bdfdf092fd94195f1070e705ccfacba","error":"","name":"member with a fragment","pass":true}
+{"digest":"3339334f043cea0e9efadf54780ccf43e87839990ee9db8b92de0ef71b4d36fb","error":"parsing error: Web Bot Auth signature must cover `Signature-Agent`","name":"Signature-Agent not covered","pass":false}
+{"digest":"7812080392ccade25ed81f58e67822e680848ebc760d1fb3d93bb60ecf4be77b","error":"parsing error: Web Bot Auth signature must cover `Signature-Agent`","name":"signature-agent covered with key=?1","pass":false}
+{"digest":"ef97a3f98e2b4489d50ca0930775440afac910cc42472e7aa5481b6fa38208de","error":"parsing error: Web Bot Auth signature must cover `Signature-Agent`","name":"signature-agent covered with key and tr","pass":false}
+{"digest":"eca7a614ed7273f1e6c71cea85a26c8fa1c1f1e1ef5a36dc10d97248fdceedee","error":"parsing error: Failed to parse `Signature-Agent`: structured fields: expected start of key ('a'-'z' or '*') at index 0","name":"legacy and dictionary lines mixed","pass":false}
+{"digest":"858dd15f4763531c817f3bdbb8dd584ce0c59f19926ddf0d4192ebee4701c743","error":"","name":"later member replaces an earlier one","pass":true}
+{"digest":"8467bb79d69e9bb70f9b1be39dcd490e9189a112b09bc1f7e1af4398f359a49c","error":"","name":"two members covered, the label's wins","pass":true}
+{"digest":"711ca9a26dce62f86cbaebc5e378e5d951b5f2a6077756c46a69a0d1f521efbf","error":"parsing error: Signature must cover its own `Signature-Agent` member","name":"two members covered, neither the label","pass":false}
+{"digest":"d6d4c7086d713a4ef98584f7dcfdd66f9ed9f69001ab44865c4f010c6717347d","error":"","name":"no Signature-Agent","pass":true}
+{"digest":"a62b1f9793a113708ad42e615728a6d32c7623b7bfac55f3a2be8a34c3129d2e","error":"","name":"key served for another agent","pass":true}
+{"digest":"49200cddf4d6d72bc7d7a1045614ea34130318f9297410e7045d1424bc7321bb","error":"","name":"kid that is not the thumbprint at the well-known URL","pass":true}
+{"digest":"8c603f479a5de701109c74b465aa3d9224af280d00784c8025293d47d9688d8c","error":"","name":"kid that is not the thumbprint at another URL","pass":true}
+{"digest":"d9b983a8e82fa0d771faa66781c2e5725f0e456de514b7a0f486e20deb5e43c4","error":"parsing error: duplicate label in `Signature-Input`","name":"label repeated in Signature-Input on one line","pass":false}
+{"digest":"56969b3b3cbc9306408a0b96f0b1c0506cc0e4fc00f4cae12a58374fd6a7ed5f","error":"parsing error: duplicate label in `Signature`","name":"label repeated in Signature on two lines","pass":false}
+{"digest":"4948e2eee1e302f6d6b8c70815307c6f75f515b3dbb02325804c4521ee1f0c9e","error":"parsing error: duplicate label in `Signature-Input`","name":"label of another signature repeated","pass":false}
+{"digest":"94528656885b7df496d165dd9c20afdd9b92ff3e23660a1048651bb8cb467bab","error":"parsing error: duplicate covered component","name":"@authority covered twice","pass":false}
+{"digest":"cb66dfab8db81c67e70362aa83825e24da3488bedbceb5e91c2d5e09b4837356","error":"parsing error: duplicate covered component","name":"content-type covered as Content-Type and content-type","pass":false}
+{"digest":"4984d04debb8528906e9dcbbab67cd759571fa92cad543506e77dbaf4a2bca92","error":"parsing error: duplicate covered component","name":"@authority covered twice, once with req=?0","pass":false}
+{"digest":"66c7ac237566ad337bbd9ee8873f56dd419ead84842fac1addf8423c883fd298","error":"","name":"component covered twice by a signature not selected","pass":true}
+{"digest":"abbc85af8b2577cdd03a4ad966472b4e56601c62599e01cc69178a7ece05e3ac","error":"","name":"ML-DSA-44 and Ed25519, default algorithms","pass":true}
+{"digest":"2efe3c349461467013eee88afd34f75b536ceb6bc36b2d5b94d0b9c0fa7def55","error":"","name":"ML-DSA-44 and Ed25519, only ed25519 accepted","pass":true}
+{"digest":"d9427884633420df47f498af2fd239424fb3b1100efc977d0a36bc3081aea16a","error":"signature verification failed: ml-dsa-44 signature verification failed","name":"bad ML-DSA-44 beside a good Ed25519","pass":false}
+{"digest":"748ec3754777cec23fed48fa49cd0b5efab2bb250ebb56356751a99eb0047c81","error":"","name":"bad ML-DSA-44 beside a good Ed25519, ed25519 preferred","pass":true}
+{"digest":"ebd0943c47ecb5381d0b9d1293e591798b8cdb24b0caec6600b823b28052737e","error":"parsing error: Ambiguous signatures: multiple web-bot-auth signatures share the highest-precedence algorithm","name":"two Ed25519 signatures","pass":false}
+{"digest":"cd2d9e1807a5b552182c4d81f463e6ccc459c0ad501153d25763c9f90c24ea79","error":"parsing error: Ambiguous signatures: multiple web-bot-auth signatures include an unspecified algorithm","name":"one signature with alg and one without","pass":false}
+{"digest":"b4364e2c0d4b95777793cc3a5aad8e8cbe5b8e28f358d0902bb8bae53b213be7","error":"","name":"Ed25519 beside an alg not accepted","pass":true}
+{"digest":"be57cb5dd57815268e0cbc8330e55d8c39fba98b025648fff5a585336c2998c7","error":"unsupported algorithm: RsaPssSha512","name":"lone alg not accepted","pass":false}
+{"digest":"73ecf503ce521787dc8d345379989e5f556b353f51df4bc07cf32acdfbf11a03","error":"parsing error: No signature matches allowed algorithms","name":"lone unknown alg","pass":false}
+{"digest":"61a190631332026f8d3dc1a2d7a6e0310a1449e065875f7a8ed426b9e93cf0e6","error":"","name":"tie below the preferred alg","pass":true}
+{"digest":"3d419c914ce65782dfa6561ac7941cd97eba4341ceec6caee1b92ed3ce1ae1af","error":"","name":"alg not a String on a signature that is not web-bot-auth","pass":true}
+{"digest":"0f1fa5442dcf4c2ae62bc7c3c5c20263815d16b257b954134cc49b0653238733","error":"","name":"keyid not a String on a signature that is not web-bot-auth","pass":true}
+{"digest":"1d52ed12f81af083c199b850776ee986ffb12edb0ef33aaa9f5ddd7cf33f3910","error":"","name":"Signature-Input member that is not an inner list","pass":true}
+{"digest":"0f2dfc3c2735ee7b2e49f720d893620b611d669cec7289c8a47ff0857686655b","error":"","name":"signature that is not web-bot-auth without a Signature member","pass":true}
+{"digest":"fa9e66029be9583d7ae19ca1bad27db6602fffa3c6ff2bca2ff5a75203a6048a","error":"parsing error: `alg` parameter must be a string","name":"alg not a String","pass":false}
+{"digest":"f614dc2cc0f240ce35246e2efbb436e789c4ce5e724ece6a938320d579deaf08","error":"parsing error: No matching label and signature base found","name":"no web-bot-auth tag","pass":false}
+{"digest":"b709763182330bd2aa02acf84095a562573c20e9f2dc1674957b949724a1c92b","error":"algorithm mismatch","name":"alg that is not the key's","pass":false}
+{"digest":"ad7f6eb8480dca2b1871e749993b49f5feb13419f6f823a42bfc045e21ab027b","error":"","name":"@target-uri covered","pass":true}
+{"digest":"6a9daf6dbb0695556b952ff838ea6493f85dd7a5dfde2f8f58cc6f5cea092b7e","error":"parsing error: Web Bot Auth signature must cover @authority or @target-uri","name":"neither @authority nor @target-uri covered","pass":false}
+{"digest":"d7441fa8f3f2028bddf786382d1cdf3015472cfd4ff548fe37f9e49332f1038d","error":"parsing error: Web Bot Auth signature must cover @authority or @target-uri","name":"only @authority;req covered","pass":false}
+{"digest":"532eb929e0bcee1bf4fe66573e6ef23dd237e6afe821678f6fe5358abfc51a0e","error":"","name":"nested signature covered in full","pass":true}
+{"digest":"cdcbb273ac2cd3e3591d4dfa779883175f1d61adddb6f5e6042c4374f8adc25f","error":"parsing error: Signature must cover `Signature-Input` member inner","name":"nested signature without its Signature-Input member","pass":false}
+{"digest":"89740cd0d66463551849eebaf68922d99a87ab6418842766b83ac4a9a5ed50c6","error":"parsing error: Signature must cover every component of `Signature-Input` member inner","name":"nested signature with a component not covered","pass":false}
+{"digest":"75ca14c98f2d364d229cdcf6a4f13f745a2963d9a7f57af96c95476d7f705768","error":"parsing error: Signature must cover `Signature-Input` member inner","name":"nested signature with req=?0 beside key","pass":false}
+{"digest":"0704cba8eaa1626031035745cca59a489c726957ecd18252b5996c5bf136b7fe","error":"parsing error: Web Bot Auth signature requires keyid, tag, created, and expires parameters","name":"no keyid","pass":false}
+{"digest":"6eddadfa6a38f253f6e9bf51631efc5f6c5f8ad71554399007fdbd3ce5e700dd","error":"parsing error: Web Bot Auth signature requires keyid, tag, created, and expires parameters","name":"no expires","pass":false}
+{"digest":"8ea3c4221d7bf116130012f6d26b750ed208f67f36d94953f0ef3b5e4dc30106","error":"","name":"checked at created","pass":true}
+{"digest":"2bf639ec8e56944a194df3f7f682672066b87c581278c1bc2e51abca6a9a5a3e","error":"web bot auth error: created in the future","name":"checked 30 seconds before created","pass":false}
+{"digest":"86735258a75f1ef5c76231196541d3725837e610a12cdab84c31f9839496d936","error":"","name":"checked a second before expires","pass":true}
+{"digest":"1d941d236ba104196f1de2e45f67950c951ce43bf5ab7dce56242ae72a0d0e70","error":"web bot auth error: signature is expired","name":"checked at expires","pass":false}
+{"digest":"f6b4a2ec383a140635703905710da2a5b7421befaebfdfa7740bc794c5d382c6","error":"web bot auth error: signature is expired","name":"checked 30 seconds after expires","pass":false}
+{"digest":"dc33cb9156803453e95f7178917922d7781987403494ca4b103c8f6c313a67f9","error":"","name":"valid for two days","pass":true}
+{"digest":"5c22a739056cc87163b993af1970f85bb7ce09c3ace966e6958cd354ec05f8dd","error":"web bot auth error: created in the future","name":"expires before created","pass":false}
+{"digest":"a2d8ed297397e0024660790fdcc2a1b206684e84c87ace3aff91ff313446a5c9","error":"web bot auth error: created in the future","name":"created not an Integer","pass":false}
+{"digest":"d14c9b08a890565f4e9103426196a2d1b1a194b9c979e04b28fa9bcfad42336b","error":"","name":"Ed25519 without alg","pass":true}
+{"digest":"cfe7cfd781cd6405e634b8564b4b06a7b8816fb1990d0bb665e1ed4407f7ad87","error":"","name":"ML-DSA-44 without alg","pass":true}
+{"digest":"7210a8024117e239fff18afa562297adc412a3919e48dfae73e82339ce870828","error":"unsupported algorithm: Ed25519","name":"without alg, the key's algorithm not accepted","pass":false}
+{"digest":"b8635e4f044d634e4ec5ddb996b71d48023c21b4be7747b88538d802f7e02fb4","error":"","name":"ML-DSA-44 signature","pass":true}
+{"digest":"49720bb5276ef5cc8d747c9dcbf32541de6fc7b7d91be0025e87c1e1c1d03975","error":"signature verification failed: ed25519 signature verification failed","name":"tampered signature","pass":false}
+{"digest":"a17157ff379905f2906f8cb68b4a584b6c61a9842a843f6ababec528a4d41ed8","error":"no such key","name":"keyid not in the key directory","pass":false}
+{"digest":"e24befe56497dc66166cbcefa55b32d85a56b55f787dcc6813ad7ac9cf223fd7","error":"","name":"published test key","pass":true}
+{"digest":"947e92a8b55b3331c314816ceebdcd12116960217f65e5db659856d9d06ddd82","error":"","name":"plain HTTP","pass":true}
+{"digest":"625086d4626e22fb48671d57d0e99d96beb0666448bc0ca99aa94dcf20252844","error":"","name":"keyed dictionary member, sent again","pass":true}
