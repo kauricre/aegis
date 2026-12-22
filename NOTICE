@@ -32,7 +32,8 @@ testdata/cloudflare/LICENSE.
 - conformance_test.go holds request vectors from commit c9e5a23, from
   web_bot_auth_architecture_v1.json and web_bot_auth_architecture_v2.json.
 - Tests in internal/wba port test cases of the web-bot-auth crate 0.9.0 from
-  Rust to Go. Their comments name the crate's tests.
+  Rust to Go. Their comments name the crate's tests or the crate file they
+  come from.
 - The handling of Signature-Agent, the selection of one signature, and the
   coverage rules in internal/wba/agent.go and internal/wba/verify.go follow
   the web-bot-auth crate 0.9.0 and were written in Go for Aegis.
@@ -43,3 +44,10 @@ https://github.com/ParallaxGrain/webbotauth-negative-vectors
 
 conformance_test.go holds the requests of this set at commit b786dd8. The set
 is dedicated to the public domain under CC0 1.0.
+
+
+IETF documents
+
+internal/wba/testkeys.go and conformance_test.go hold the public test keys of
+RFC 9421 Appendix B.1, and internal/wba/testkeys.go holds the public ML-DSA-44
+test key of RFC 9881 Appendix C. Aegis refuses these keys by default.

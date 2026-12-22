@@ -817,4 +817,5 @@ The verification code in `internal/wba` is copied from
 and changed for Aegis. Test vectors, ported tests and the rules for
 `Signature-Agent`, signature selection and coverage come from Cloudflare's
 [web-bot-auth](https://github.com/cloudflare/web-bot-auth), which is
-Apache-2.0. [NOTICE](NOTICE) lists what comes from where.
+Apache-2.0. [NOTICE](NOTICE) lists what comes from where, including the other
+test vectors.
