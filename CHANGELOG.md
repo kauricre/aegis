@@ -13,6 +13,16 @@ section for that version. Merging the pull request tags the release.
 
 ### Added
 
+### Changed
+
+### Deprecated
+
+### Fixed
+
+## [0.3.0] - 2026-12-22
+
+### Added
+
 - A `Signature-Agent` value with a path is the URL of a JWK Set, as `draft-ietf-webbotauth-httpsig-protocol-01` defines it: Aegis downloads it as sent, with any media type and with `kid` ignored, and `{web_bot_auth.agent}` is that URL without its query; such values used to get `unverified` with reason `key_unknown`. [#26](https://github.com/kauricre/aegis/pull/26)
 - A dictionary `Signature-Agent` member that names only an origin falls back to the origin itself when the origin's well-known key directory answers `404` or `410`; it used to get `unverified` with reason `discovery_failed`. [#26](https://github.com/kauricre/aegis/pull/26)
 - A `Signature-Agent` value with an uppercase host, a `:443` port or, on an origin, a query now verifies, with the host lowercased and `:443` dropped in `{web_bot_auth.agent}`; it used to get `unverified` with reason `key_unknown`. [#26](https://github.com/kauricre/aegis/pull/26)
@@ -39,10 +49,6 @@ section for that version. Merging the pull request tags the release.
 - A signature whose `alg` names no algorithm Aegis verifies, such as `hmac-sha256`, an unknown name or an empty string, now gets `unverified` with `unsupported_algorithm` instead of `invalid` with `bad_signature`, so `enforce` no longer blocks it. [#28](https://github.com/kauricre/aegis/pull/28)
 - A signature whose `alg` names an algorithm in `algorithms` other than its key's, when its key's algorithm is also in `algorithms`, now gets `invalid` with reason `profile` instead of `bad_signature`. [#28](https://github.com/kauricre/aegis/pull/28)
 - A signature that covers `@authority` or `@target-uri` only with a parameter, such as `"@authority";req`, now gets `invalid` with reason `profile` instead of `bad_signature`, and one that covers another signature as `"signature";key="x"` without also covering `"signature-input";key="x"` and every component of `x` now gets `invalid` with reason `profile` where it used to verify. The agent has to cover those components. [#28](https://github.com/kauricre/aegis/pull/28)
-
-### Deprecated
-
-### Fixed
 
 ## [0.2.0] - 2026-11-23
 
