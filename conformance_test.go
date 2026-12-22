@@ -1,12 +1,14 @@
 package aegis
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -33,9 +35,11 @@ func TestConformance(t *testing.T) {
 	}
 	t.Cleanup(func() { tweakVerifier = nil })
 
+	// Some vectors sign with RSA-PSS, which is not accepted by default.
 	s := serve(t, `
 	web_bot_auth {
 		max_validity `+vectorValidity.String()+`
+		algorithms ml-dsa-44 ed25519 rsa-pss-sha512
 	}
 	respond "{web_bot_auth.outcome} {web_bot_auth.reason}"`)
 
@@ -69,6 +73,7 @@ func TestConformance(t *testing.T) {
 			verifier, err := wba.NewVerifier(wba.VerifierOptions{
 				Resolver:    keys,
 				MaxValidity: vectorValidity,
+				Algorithms:  []string{wba.AlgMLDSA44, wba.AlgEd25519, wba.AlgRSAPSSSHA512},
 				Now:         func() time.Time { return time.Unix(v.now, 0) },
 			})
 			if err != nil {
@@ -79,6 +84,90 @@ func TestConformance(t *testing.T) {
 			_, err = verifier.Verify(alone)
 			if want := wba.OutcomeOf(err).String() + " " + reasonOf(err); got != want {
 				t.Errorf("response = %q, but wba alone gives %q", got, want)
+			}
+		})
+	}
+}
+
+// TestAlgorithms checks how algorithms and the selection of one signature
+// reach the outcome and the response, with the RSA-PSS and Ed25519 sig2
+// vectors of architecture_v2.
+func TestAlgorithms(t *testing.T) {
+	dir, err := wba.ParseDirectory([]byte(vectorDirectory), wba.DirectoryOptions{AllowTestKeys: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := directories{"https://signature-agent.test" + wba.WellKnownPath: dir}
+	tweakVerifier = func(o *wba.VerifierOptions) {
+		o.Now = func() time.Time { return time.Unix(1735689660, 0) }
+		o.Resolver = keys
+	}
+	t.Cleanup(func() { tweakVerifier = nil })
+
+	byName := func(name string) vector {
+		i := slices.IndexFunc(cloudflareVectors, func(v vector) bool { return v.name == name })
+		if i < 0 {
+			t.Fatalf("no vector %q", name)
+		}
+		return cloudflareVectors[i]
+	}
+	rsa := byName("Cloudflare architecture_v2 rsa-pss sig2")
+	// The Ed25519 signature twice, as sig2 and sig3, both with
+	// alg="ed25519".
+	twice := byName("Cloudflare architecture_v2 ed25519 sig2")
+	twice.header = map[string]string{
+		"Signature-Agent": twice.header["Signature-Agent"],
+		"Signature-Input": twice.header["Signature-Input"] + ", " + strings.Replace(twice.header["Signature-Input"], "sig2=", "sig3=", 1),
+		"Signature":       twice.header["Signature"] + ", " + strings.Replace(twice.header["Signature"], "sig2=", "sig3=", 1),
+	}
+
+	for _, tc := range []struct {
+		settings   string
+		rsa, twice string
+	}{
+		{"", "200 unverified unsupported_algorithm", "200 invalid ambiguous"},
+		{"algorithms ml-dsa-44 ed25519 rsa-pss-sha512", "200 verified ", "200 invalid ambiguous"},
+		{"mode enforce", "200 unverified unsupported_algorithm", "403 "},
+		{"mode require", "403  challenge", "403 "},
+		// Neither Ed25519 signature is a candidate, so the two cannot be
+		// ambiguous.
+		{"mode require\n\t\talgorithms rsa-pss-sha512", "200 verified ", "403  challenge"},
+	} {
+		t.Run(cmp.Or(tc.settings, "no settings"), func(t *testing.T) {
+			s := serve(t, `
+	web_bot_auth {
+		max_validity `+vectorValidity.String()+`
+		`+tc.settings+`
+	}
+	respond "{web_bot_auth.outcome} {web_bot_auth.reason}"`)
+
+			for _, req := range []struct {
+				name string
+				v    vector
+				want string
+			}{
+				{"RSA-PSS", rsa, tc.rsa},
+				{"two Ed25519 signatures", twice, tc.twice},
+			} {
+				t.Run(req.name, func(t *testing.T) {
+					u, err := url.Parse(req.v.url)
+					if err != nil {
+						t.Fatal(err)
+					}
+					r := get(t, s.url+u.RequestURI())
+					r.Host = u.Host
+					for name, value := range req.v.header {
+						r.Header.Set(name, value)
+					}
+					resp, body := s.do(t, r)
+					got := strconv.Itoa(resp.StatusCode) + " " + body
+					if resp.Header.Get("Accept-Signature") != "" {
+						got += " challenge"
+					}
+					if got != req.want {
+						t.Errorf("response = %q, want %q", got, req.want)
+					}
+				})
 			}
 		})
 	}

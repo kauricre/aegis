@@ -125,6 +125,8 @@ func TestReasonOf(t *testing.T) {
 		{wba.ErrReplay, "replay"},
 		{wba.ErrNonceStore, "nonce_store"},
 		{wba.ErrTooManySignatures, "too_many_signatures"},
+		{wba.ErrAmbiguous, "ambiguous"},
+		{wba.ErrUnsupportedAlgorithm, "unsupported_algorithm"},
 		{errors.New("samesame: an error added after v1.0.0"), "other"},
 	} {
 		t.Run(tc.err.Error(), func(t *testing.T) {
@@ -238,6 +240,7 @@ func TestBlockedInvalidRequestStatus(t *testing.T) {
 		{wba.ErrMalformedSignatureAgent, http.StatusBadRequest},
 		{wba.ErrReplay, http.StatusTooManyRequests},
 		{wba.ErrBadSignature, http.StatusForbidden},
+		{wba.ErrAmbiguous, http.StatusForbidden},
 	} {
 		// samesame returns each error in a VerifyError, most of them wrapped
 		// with details.
@@ -687,6 +690,14 @@ func TestSettingsReachSamesame(t *testing.T) {
 			"max_nonces", "max_nonces 1000", `{"max_nonces":1000}`,
 			wba.FetcherOptions{}, wba.VerifierOptions{}, 1000,
 		},
+		{
+			"algorithms", "algorithms ed25519 rsa-pss-sha512", `{"algorithms":["ed25519","rsa-pss-sha512"]}`,
+			wba.FetcherOptions{}, wba.VerifierOptions{Algorithms: []string{"ed25519", "rsa-pss-sha512"}}, 0,
+		},
+		{
+			"algorithms on two lines", "algorithms ml-dsa-44\nalgorithms ecdsa-p256-sha256", `{"algorithms":["ml-dsa-44","ecdsa-p256-sha256"]}`,
+			wba.FetcherOptions{}, wba.VerifierOptions{Algorithms: []string{"ml-dsa-44", "ecdsa-p256-sha256"}}, 0,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var h Handler
@@ -766,6 +777,11 @@ func TestValidate(t *testing.T) {
 		row{`{"nonce_store":{"store":"test"},"nonce_store_timeout":"1s"}`, ""},
 		row{`{"nonce_store":{"store":"test"},"max_nonces":5}`, "max_nonces sizes the in-memory nonce store and does not apply with nonce_store"},
 		row{`{"nonce_store_timeout":"1s"}`, "nonce_store_timeout needs nonce_store"},
+		row{`{"algorithms":["ml-dsa-44","ed25519","rsa-pss-sha512","ecdsa-p256-sha256","ecdsa-p384-sha384"]}`, ""},
+		row{`{"algorithms":[]}`, "algorithms must name at least one algorithm"},
+		row{`{"algorithms":["ed25519","ml-dsa-44","ed25519"]}`, `algorithms names "ed25519" twice`},
+		row{`{"algorithms":["hmac-sha256"]}`, `algorithms must be among ml-dsa-44, ed25519, rsa-pss-sha512, ecdsa-p256-sha256 and ecdsa-p384-sha384, not "hmac-sha256"`},
+		row{`{"algorithms":["Ed25519"]}`, `algorithms must be among ml-dsa-44, ed25519, rsa-pss-sha512, ecdsa-p256-sha256 and ecdsa-p384-sha384, not "Ed25519"`},
 	)
 
 	for _, tc := range rows {
@@ -790,6 +806,7 @@ func TestInvalidSettingFailsConfigLoad(t *testing.T) {
 		{"fetch_timeout 0", "fetch_timeout must be positive"},
 		{"max_concurrent_fetches -1", "max_concurrent_fetches must be positive"},
 		{"mode block", `mode must be observe, enforce or require, not "block"`},
+		{"algorithms ed25519 rsa", `algorithms must be among ml-dsa-44, ed25519, rsa-pss-sha512, ecdsa-p256-sha256 and ecdsa-p384-sha384, not "rsa"`},
 		{"nonce_store test {\n\t\t\tname a\n\t\t}\n\t\tmax_nonces 5", "max_nonces sizes the in-memory nonce store and does not apply with nonce_store"},
 	} {
 		t.Run(tc.setting, func(t *testing.T) {
@@ -1202,6 +1219,11 @@ func TestKeyDirectoriesAndNoncesAcrossReloads(t *testing.T) {
 		{"another directive changed", `
 	web_bot_auth
 	respond "reloaded: {web_bot_auth.outcome} {web_bot_auth.reason}"`, "reloaded: invalid replay", 1},
+		// algorithms belongs to the verifier alone.
+		{"algorithms changed", `
+	web_bot_auth {
+		algorithms ed25519
+	}` + respond, "invalid replay", 1},
 		{"a key discovery setting changed", `
 	web_bot_auth {
 		fetch_timeout 3s
@@ -1233,6 +1255,7 @@ func TestDirectivesShareNonces(t *testing.T) {
 		replayedToFeed string // the response to a request to / replayed to /feed/
 	}{
 		{"same max_nonces", "", "429"},
+		{"different algorithms", "algorithms ed25519", "429"},
 		// Directives with different max_nonces remember separate nonces.
 		{"different max_nonces", "max_nonces 1000", "feed: verified "},
 	} {

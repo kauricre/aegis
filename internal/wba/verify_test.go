@@ -3,6 +3,7 @@
 package wba
 
 import (
+	"cmp"
 	"context"
 	"crypto"
 	"crypto/x509"
@@ -13,6 +14,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -140,6 +142,8 @@ func TestVerifyProtocolVectors(t *testing.T) {
 
 			v, err := NewVerifier(VerifierOptions{
 				Resolver: resolver,
+				// E.1 signs with RSA-PSS, which is not accepted by default.
+				Algorithms: []string{AlgMLDSA44, AlgEd25519, AlgRSAPSSSHA512},
 				// E.x.1 are valid for about a century so they do not age.
 				MaxValidity: 200 * 365 * 24 * time.Hour,
 				Now:         func() time.Time { return tt.now },
@@ -185,6 +189,13 @@ type architectureVector struct {
 // web_bot_auth_architecture_v2.json.
 func mldsa44Vectors(t *testing.T) []architectureVector {
 	t.Helper()
+	return architectureVectors(t, "ML-DSA-44")
+}
+
+// architectureVectors returns the two cases of
+// web_bot_auth_architecture_v2.json whose key has the JWK alg jwkAlg.
+func architectureVectors(t *testing.T, jwkAlg string) []architectureVector {
+	t.Helper()
 
 	data, err := os.ReadFile("../../testdata/cloudflare/web_bot_auth_architecture_v2.json")
 	if err != nil {
@@ -202,12 +213,12 @@ func mldsa44Vectors(t *testing.T) []architectureVector {
 		if err := json.Unmarshal(c.Key, &key); err != nil {
 			t.Fatal(err)
 		}
-		if key.Alg == "ML-DSA-44" {
+		if key.Alg == jwkAlg {
 			cases = append(cases, c)
 		}
 	}
 	if len(cases) != 2 {
-		t.Fatalf("want 2 ML-DSA-44 vectors, got %d", len(cases))
+		t.Fatalf("want 2 %s vectors, got %d", jwkAlg, len(cases))
 	}
 	return cases
 }
@@ -289,10 +300,525 @@ func TestVerifyMLDSA44Vectors(t *testing.T) {
 		t.Run(c.Label+" tampered", func(t *testing.T) {
 			t.Parallel()
 
-			tampered := strings.Replace(c.Signature, c.Label+"=:", c.Label+"=:AAAA", 1)
-			_, err := v.Verify(request(tampered))
+			_, err := v.Verify(request(flipSignatureByte(t, c.Signature, c.Label)))
 			if !errors.Is(err, ErrBadSignature) || OutcomeOf(err) != OutcomeInvalid {
 				t.Errorf("want invalid %v, got %v", ErrBadSignature, err)
+			}
+		})
+	}
+}
+
+// flipSignatureByte returns signature, a Signature field value, with one byte
+// of label's signature changed. The signature keeps its length, so it fails
+// only at the cryptographic comparison.
+func flipSignatureByte(t *testing.T, signature, label string) string {
+	t.Helper()
+
+	d, err := httpsfv.UnmarshalDictionary([]string{signature})
+	if err != nil {
+		t.Fatalf("UnmarshalDictionary: %v", err)
+	}
+	m, _ := d.Get(label)
+	item, _ := m.(httpsfv.Item)
+	b, ok := item.Value.([]byte)
+	if !ok {
+		t.Fatalf("no signature %s in %s", label, signature)
+	}
+	b = slices.Clone(b)
+	b[0] ^= 1
+	d.Add(label, httpsfv.NewItem(b))
+	out, err := httpsfv.Marshal(d)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	return out
+}
+
+// withCopy returns field, a Signature or Signature-Input value, with the
+// member label also added under the label to.
+func withCopy(t *testing.T, field, label, to string) string {
+	t.Helper()
+
+	d, err := httpsfv.UnmarshalDictionary([]string{field})
+	if err != nil {
+		t.Fatalf("UnmarshalDictionary: %v", err)
+	}
+	m, ok := d.Get(label)
+	if !ok {
+		t.Fatalf("no member %s in %s", label, field)
+	}
+	d.Add(to, m)
+	out, err := httpsfv.Marshal(d)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	return out
+}
+
+// checkLabel fails t unless the signature that res or err describes has the
+// label want.
+func checkLabel(t *testing.T, res *Result, err error, want string) {
+	t.Helper()
+
+	var got string
+	var verr *VerifyError
+	switch {
+	case res != nil:
+		got = res.Label
+	case errors.As(err, &verr):
+		got = verr.Label
+	}
+	if got != want {
+		t.Errorf("label: want %q, got %q", want, got)
+	}
+}
+
+// The RSA-PSS half of test_mldsa44_and_dual_vectors in Cloudflare's
+// web-bot-auth crate 0.9.0 (src/lib.rs). The crate skips these vectors,
+// because it verifies RSA-PSS only with a crypto backend of the caller's.
+// Aegis verifies them when Algorithms lists rsa-pss-sha512.
+func TestVerifyRSAPSSVectors(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range architectureVectors(t, "PS512") {
+		pub := vectorPublicKey(t, c.Key)
+		key, err := NewKey(pub)
+		if err != nil {
+			t.Fatalf("NewKey: %v", err)
+		}
+		raw, err := jwk.Export[any](pub)
+		if err != nil {
+			t.Fatalf("jwk.Export: %v", err)
+		}
+
+		for _, tt := range []struct {
+			name        string
+			algorithms  []string
+			wantOutcome Outcome
+			err         error
+		}{
+			{name: "default algorithms", wantOutcome: OutcomeUnverified, err: ErrUnsupportedAlgorithm},
+			{name: "rsa-pss-sha512 listed", algorithms: []string{AlgMLDSA44, AlgEd25519, AlgRSAPSSSHA512}, wantOutcome: OutcomeVerified},
+		} {
+			t.Run(c.Label+" "+tt.name, func(t *testing.T) {
+				t.Parallel()
+
+				v, err := NewVerifier(VerifierOptions{
+					Resolver:   mapResolver{dirs: map[string]*Directory{testAgentIdentifier: {Keys: []Key{key}}}},
+					StaticKeys: []crypto.PublicKey{raw},
+					// The vector key is RFC 9421's published RSA-PSS key.
+					AllowTestKeys: true,
+					Algorithms:    tt.algorithms,
+					MaxValidity:   200 * 365 * 24 * time.Hour,
+					Now:           func() time.Time { return time.UnixMilli(c.CreatedMs) },
+				})
+				if err != nil {
+					t.Fatalf("NewVerifier: %v", err)
+				}
+
+				r := httptest.NewRequest(http.MethodGet, c.TargetURL, nil)
+				if c.SignatureAgent != nil {
+					r.Header.Set(HeaderSignatureAgent, *c.SignatureAgent)
+				}
+				r.Header.Set("Signature-Input", c.SignatureInput)
+				r.Header.Set("Signature", c.Signature)
+
+				_, err = v.Verify(r)
+				if got := OutcomeOf(err); got != tt.wantOutcome {
+					t.Fatalf("outcome: want %s, got %s (%v)", tt.wantOutcome, got, err)
+				}
+				if tt.err != nil && !errors.Is(err, tt.err) {
+					t.Errorf("error: want %v, got %v", tt.err, err)
+				}
+			})
+		}
+	}
+}
+
+// dualVector is one case of web_bot_auth_dual_signature_v1.json.
+type dualVector struct {
+	Name           string  `json:"name"`
+	TargetURL      string  `json:"target_url"`
+	SignatureInput string  `json:"signature_input"`
+	Signature      string  `json:"signature"`
+	SignatureAgent *string `json:"signature_agent"`
+	Signatures     []struct {
+		Label string          `json:"label"`
+		Key   json.RawMessage `json:"key"`
+	} `json:"signatures"`
+	CreatedMs int64 `json:"created_ms"`
+}
+
+// The dual-signature half of test_mldsa44_and_dual_vectors, and
+// test_dual_vectors_with_partial_keyring, in Cloudflare's web-bot-auth crate
+// 0.9.0 (src/lib.rs). In each vector, sig1 is an Ed25519 signature and sig2 an
+// ML-DSA-44 one.
+func TestVerifyDualSignatureVectors(t *testing.T) {
+	t.Parallel()
+
+	data, err := os.ReadFile("../../testdata/cloudflare/web_bot_auth_dual_signature_v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vectors []dualVector
+	if err := json.Unmarshal(data, &vectors); err != nil {
+		t.Fatal(err)
+	}
+	if len(vectors) != 2 {
+		t.Fatalf("want 2 vectors, got %d", len(vectors))
+	}
+
+	for _, c := range vectors {
+		keys := map[string]Key{}
+		for _, s := range c.Signatures {
+			k, err := NewKey(vectorPublicKey(t, s.Key))
+			if err != nil {
+				t.Fatalf("NewKey: %v", err)
+			}
+			keys[s.Label] = k
+		}
+		noCreated := strings.Replace(c.SignatureInput, `;created=1735689600;keyid="XqS8`, `;keyid="XqS8`, 1)
+		if noCreated == c.SignatureInput {
+			t.Fatal("sig2 has no created to remove")
+		}
+		both := []string{"sig1", "sig2"}
+
+		for _, tt := range []struct {
+			name        string
+			algorithms  []string
+			keys        []string // the labels whose key the verifier has
+			input, sig  string   // empty keeps the vector's
+			wantOutcome Outcome
+			err         error
+			wantLabel   string
+		}{
+			{name: "default algorithms", keys: both, wantOutcome: OutcomeVerified, wantLabel: "sig2"},
+			{name: "ed25519 first", algorithms: []string{AlgEd25519, AlgMLDSA44}, keys: both, wantOutcome: OutcomeVerified, wantLabel: "sig1"},
+			{name: "ed25519 only", algorithms: []string{AlgEd25519}, keys: both, wantOutcome: OutcomeVerified, wantLabel: "sig1"},
+			{name: "sig2 tampered", keys: both, sig: flipSignatureByte(t, c.Signature, "sig2"), wantOutcome: OutcomeInvalid, err: ErrBadSignature, wantLabel: "sig2"},
+			{name: "sig2 without created", keys: both, input: noCreated, wantOutcome: OutcomeInvalid, err: ErrProfile, wantLabel: "sig2"},
+			// The crate's parse_with_keyring skips a signature whose key it
+			// lacks. Aegis selects as parse_with_algorithms does, before it
+			// looks up any key.
+			{name: "only the Ed25519 key", keys: []string{"sig1"}, wantOutcome: OutcomeUnverified, err: ErrKeyUnknown, wantLabel: "sig2"},
+			{name: "no key", wantOutcome: OutcomeUnverified, err: ErrKeyUnknown, wantLabel: "sig2"},
+			{
+				name: "sig1 copied as dup, ed25519 only", algorithms: []string{AlgEd25519}, keys: both,
+				input: withCopy(t, c.SignatureInput, "sig1", "dup"), sig: withCopy(t, c.Signature, "sig1", "dup"),
+				wantOutcome: OutcomeInvalid, err: ErrAmbiguous,
+			},
+			{
+				name: "sig1 copied as dup, default algorithms", keys: both,
+				input: withCopy(t, c.SignatureInput, "sig1", "dup"), sig: withCopy(t, c.Signature, "sig1", "dup"),
+				wantOutcome: OutcomeVerified, wantLabel: "sig2",
+			},
+		} {
+			t.Run(c.Name+" "+tt.name, func(t *testing.T) {
+				t.Parallel()
+
+				dir := &Directory{}
+				var static []crypto.PublicKey
+				for _, label := range tt.keys {
+					dir.Keys = append(dir.Keys, keys[label])
+					raw, err := jwk.Export[any](keys[label].JWK)
+					if err != nil {
+						t.Fatalf("jwk.Export: %v", err)
+					}
+					static = append(static, raw)
+				}
+				v, err := NewVerifier(VerifierOptions{
+					Resolver:   mapResolver{dirs: map[string]*Directory{testAgentIdentifier: dir}},
+					StaticKeys: static,
+					// The vector keys are the published RFC 9421 and RFC 9881
+					// test keys.
+					AllowTestKeys: true,
+					Algorithms:    tt.algorithms,
+					MaxValidity:   200 * 365 * 24 * time.Hour,
+					Now:           func() time.Time { return time.UnixMilli(c.CreatedMs) },
+				})
+				if err != nil {
+					t.Fatalf("NewVerifier: %v", err)
+				}
+
+				r := httptest.NewRequest(http.MethodGet, c.TargetURL, nil)
+				if c.SignatureAgent != nil {
+					r.Header.Set(HeaderSignatureAgent, *c.SignatureAgent)
+				}
+				r.Header.Set("Signature-Input", cmp.Or(tt.input, c.SignatureInput))
+				r.Header.Set("Signature", cmp.Or(tt.sig, c.Signature))
+
+				res, err := v.Verify(r)
+				if got := OutcomeOf(err); got != tt.wantOutcome {
+					t.Fatalf("outcome: want %s, got %s (%v)", tt.wantOutcome, got, err)
+				}
+				if tt.err != nil && !errors.Is(err, tt.err) {
+					t.Errorf("error: want %v, got %v", tt.err, err)
+				}
+				checkLabel(t, res, err, tt.wantLabel)
+				if res != nil && c.SignatureAgent != nil && (res.Identifier == nil || res.Identifier.String() != testAgentIdentifier) {
+					t.Errorf("identifier: want %s, got %v", testAgentIdentifier, res.Identifier)
+				}
+			})
+		}
+	}
+}
+
+// Signature selection follows parse_with_algorithms of Cloudflare's
+// web-bot-auth crate 0.9.0 (src/lib.rs). sig1 is the crate's StandardTestVector.
+// Every other signature names the key "unknown" and has placeholder bytes, so
+// a request on which one is selected fails after selection with its label.
+func TestVerifySelection(t *testing.T) {
+	t.Parallel()
+
+	pub, _ := loadEd25519(t)
+	const (
+		in  = stdSignatureInput
+		sig = stdSignature
+	)
+	other := func(label, params string) string {
+		return label + `=("@authority");created=1735689600;keyid="unknown";expires=1735693200;tag="web-bot-auth"` + params
+	}
+	withAlg := func(alg string) string {
+		return strings.Replace(in, `;alg="ed25519"`, alg, 1)
+	}
+	withRSA := []string{AlgMLDSA44, AlgEd25519, AlgRSAPSSSHA512}
+
+	for _, tt := range []struct {
+		name          string
+		algorithms    []string
+		maxSignatures int
+		input, sig    []string
+		wantOutcome   Outcome
+		err           error
+		wantLabel     string
+	}{
+		{name: "lone signature", input: []string{in}, sig: []string{sig}, wantOutcome: OutcomeVerified, wantLabel: "sig1"},
+		// test_verifying_checks_alg_against_key. The crate's parse gives
+		// UnsupportedAlgorithm(RsaPssSha512), and its verify
+		// AlgorithmMismatch once RSA-PSS is accepted.
+		{name: "known alg not accepted", input: []string{withAlg(`;alg="rsa-pss-sha512"`)}, sig: []string{sig}, wantOutcome: OutcomeUnverified, err: ErrUnsupportedAlgorithm},
+		{name: "accepted alg that is not the key's", algorithms: withRSA, input: []string{withAlg(`;alg="rsa-pss-sha512"`)}, sig: []string{sig}, wantOutcome: OutcomeInvalid, err: ErrProfile, wantLabel: "sig1"},
+		{name: "unknown alg", input: []string{withAlg(`;alg="foo"`)}, sig: []string{sig}, wantOutcome: OutcomeUnverified, err: ErrUnsupportedAlgorithm},
+		{name: "alg removed", input: []string{withAlg("")}, sig: []string{sig}, wantOutcome: OutcomeInvalid, err: ErrBadSignature, wantLabel: "sig1"},
+
+		{name: "default alg that is not the key's", input: []string{withAlg(`;alg="ml-dsa-44"`)}, sig: []string{sig}, wantOutcome: OutcomeInvalid, err: ErrProfile, wantLabel: "sig1"},
+		{name: "empty alg", input: []string{withAlg(`;alg=""`)}, sig: []string{sig}, wantOutcome: OutcomeUnverified, err: ErrUnsupportedAlgorithm},
+		{name: "alg is not a String", input: []string{withAlg(`;alg=1`)}, sig: []string{sig}, wantOutcome: OutcomeInvalid, err: ErrMalformedSignature},
+		{name: "alg of another signature is not a String", input: []string{in + ", " + other("sig2", ";alg=1")}, sig: []string{sig + ", sig2=:AA==:"}, wantOutcome: OutcomeInvalid, err: ErrMalformedSignature},
+		{name: "alg not accepted", algorithms: []string{AlgMLDSA44}, input: []string{in}, sig: []string{sig}, wantOutcome: OutcomeUnverified, err: ErrUnsupportedAlgorithm},
+		{name: "no alg and the key's algorithm not accepted", algorithms: []string{AlgMLDSA44}, input: []string{withAlg("")}, sig: []string{sig}, wantOutcome: OutcomeUnverified, err: ErrUnsupportedAlgorithm, wantLabel: "sig1"},
+		// test_missing_tags_break_web_bot_auth
+		{name: "no web-bot-auth tag", input: []string{strings.Replace(in, `tag="web-bot-auth"`, `tag="not-web-bot-auth"`, 1)}, sig: []string{sig}, wantOutcome: OutcomeUnverified, err: ErrNoSignature},
+
+		// A signature whose alg is not accepted is no candidate, so the
+		// other one is selected, with or without alg.
+		{name: "other signature's alg not accepted", input: []string{in, other("sig2", `;alg="rsa-pss-sha512"`)}, sig: []string{sig, "sig2=:AA==:"}, wantOutcome: OutcomeVerified, wantLabel: "sig1"},
+		{name: "no alg beside an alg not accepted", input: []string{withAlg(""), other("sig2", `;alg="rsa-pss-sha512"`)}, sig: []string{sig, "sig2=:AA==:"}, wantOutcome: OutcomeInvalid, err: ErrBadSignature, wantLabel: "sig1"},
+		{name: "other signature without alg", input: []string{in, other("sig2", "")}, sig: []string{sig, "sig2=:AA==:"}, wantOutcome: OutcomeInvalid, err: ErrAmbiguous},
+		{name: "other signature with the same alg", input: []string{in, other("sig2", `;alg="ed25519"`)}, sig: []string{sig, "sig2=:AA==:"}, wantOutcome: OutcomeInvalid, err: ErrAmbiguous},
+		{name: "other signature with a preferred alg", input: []string{in, other("sig2", `;alg="ml-dsa-44"`)}, sig: []string{sig, "sig2=:AA==:"}, wantOutcome: OutcomeUnverified, err: ErrKeyUnknown, wantLabel: "sig2"},
+		{name: "two signatures with the preferred alg", input: []string{in, other("sig2", `;alg="ml-dsa-44"`), other("sig3", `;alg="ml-dsa-44"`)}, sig: []string{sig, "sig2=:AA==:", "sig3=:AA==:"}, wantOutcome: OutcomeInvalid, err: ErrAmbiguous},
+		// The crate stops at the best rank, so a tie below it is never
+		// looked at.
+		{name: "tie below the preferred alg", input: []string{in, other("sig2", `;alg="ml-dsa-44"`), other("sig3", `;alg="ed25519"`)}, sig: []string{sig, "sig2=:AA==:", "sig3=:AA==:"}, wantOutcome: OutcomeUnverified, err: ErrKeyUnknown, wantLabel: "sig2"},
+		{name: "preference follows the list", algorithms: []string{AlgEd25519, AlgMLDSA44}, input: []string{in, other("sig2", `;alg="ml-dsa-44"`)}, sig: []string{sig, "sig2=:AA==:"}, wantOutcome: OutcomeVerified, wantLabel: "sig1"},
+		{name: "max_signatures before selection", maxSignatures: 1, input: []string{in, other("sig2", "")}, sig: []string{sig, "sig2=:AA==:"}, wantOutcome: OutcomeInvalid, err: ErrTooManySignatures},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			v, err := NewVerifier(VerifierOptions{
+				StaticKeys:    []crypto.PublicKey{pub},
+				AllowTestKeys: true,
+				Algorithms:    tt.algorithms,
+				MaxSignatures: tt.maxSignatures,
+				Now:           func() time.Time { return time.Unix(1735689660, 0) },
+			})
+			if err != nil {
+				t.Fatalf("NewVerifier: %v", err)
+			}
+
+			r := httptest.NewRequest(http.MethodGet, "https://example.com/", nil)
+			for _, line := range tt.input {
+				r.Header.Add("Signature-Input", line)
+			}
+			for _, line := range tt.sig {
+				r.Header.Add("Signature", line)
+			}
+
+			res, err := v.Verify(r)
+			if got := OutcomeOf(err); got != tt.wantOutcome {
+				t.Fatalf("outcome: want %s, got %s (%v)", tt.wantOutcome, got, err)
+			}
+			if tt.err != nil && !errors.Is(err, tt.err) {
+				t.Errorf("error: want %v, got %v", tt.err, err)
+			}
+			checkLabel(t, res, err, tt.wantLabel)
+		})
+	}
+}
+
+// Coverage rules of validate_wba_innerlist in Cloudflare's web-bot-auth crate
+// 0.9.0 (src/lib.rs). The signatures are placeholders, because each request
+// fails before the cryptographic check.
+func TestVerifyCoverage(t *testing.T) {
+	t.Parallel()
+
+	pub, _ := loadEd25519(t)
+	v, err := NewVerifier(VerifierOptions{
+		StaticKeys:    []crypto.PublicKey{pub},
+		AllowTestKeys: true,
+		Now:           func() time.Time { return time.Unix(1735689660, 0) },
+	})
+	if err != nil {
+		t.Fatalf("NewVerifier: %v", err)
+	}
+
+	const params = `;created=1735689600;keyid="poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U";expires=1735693200;tag="web-bot-auth"`
+	for _, tt := range []struct {
+		name       string
+		input, sig string
+		err        error
+	}{
+		{name: "@authority with a parameter", input: `sig1=("@authority";req)` + params, sig: "sig1=:AA==:", err: ErrProfile},
+		{name: "@target-uri with a parameter", input: `sig1=("@target-uri";req)` + params, sig: "sig1=:AA==:", err: ErrProfile},
+		{
+			name:  "nested signature without its Signature-Input member",
+			input: `agent=("@authority" "@path"), sig1=("@authority" "@path" "signature";key="agent")` + params,
+			sig:   "agent=:AQ==:, sig1=:AA==:",
+			err:   ErrProfile,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			r := httptest.NewRequest(http.MethodGet, "https://example.com/", nil)
+			r.Header.Set("Signature-Input", tt.input)
+			r.Header.Set("Signature", tt.sig)
+
+			_, err := v.Verify(r)
+			if OutcomeOf(err) != OutcomeInvalid || !errors.Is(err, tt.err) {
+				t.Errorf("want invalid %v, got %v", tt.err, err)
+			}
+		})
+	}
+}
+
+// checks_nested_coverage_and_selects_the_outer_signature_agent of Cloudflare's
+// web-bot-auth crate 0.9.0 (src/lib.rs). The member chosen is checked in
+// TestSignatureAgentMember.
+func TestCheckNestedCoverage(t *testing.T) {
+	t.Parallel()
+
+	const (
+		a        = `"signature-agent";key="agent"`
+		b        = `"signature-agent";key="browser"`
+		s        = `"signature";key="agent"`
+		i        = `"signature-input";key="agent"`
+		agent    = `("@authority" "@path" "signature-agent";key="agent")`
+		browserP = `;created=1735689600;expires=1735693200;keyid="test";tag="web-bot-auth"`
+	)
+	for _, tt := range []struct {
+		name       string
+		agent      string // the agent member, agent when empty
+		components string // covered by browser after "@authority"
+		err        error
+	}{
+		{name: "nested coverage", components: a + " " + b + " " + s + " " + i + ` "@path"`},
+		{name: "nested coverage in another order", components: b + " " + a + " " + i + " " + s + ` "@path"`},
+		{name: "Signature-Input member not covered", components: a + " " + b + " " + s + ` "@path"`, err: ErrProfile},
+		{name: "component of the nested signature not covered", components: a + " " + b + " " + s + " " + i, err: ErrProfile},
+
+		{name: "nested signature without a Signature-Input member", components: `"signature";key="missing"`, err: ErrProfile},
+		{name: "nested signature that is not an inner list", agent: "?1", components: s + " " + i, err: ErrProfile},
+		{name: "signature named in another case", components: `"Signature";key="agent" "@path" ` + a, err: ErrProfile},
+		{name: "signature with another parameter beside key", components: `"signature";key="agent";req`},
+		// The crate compares parameters as sets.
+		{name: "parameters in another order", agent: `("@authority" "x";req;tr)`, components: `"x";tr;req ` + s + " " + i},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			sigInputs, err := httpsfv.UnmarshalDictionary([]string{
+				"agent=" + cmp.Or(tt.agent, agent) + `, browser=("@authority" ` + tt.components + ")" + browserP,
+			})
+			if err != nil {
+				t.Fatalf("UnmarshalDictionary: %v", err)
+			}
+			err = checkNestedCoverage(sigInputs, "browser")
+			switch {
+			case tt.err == nil && err != nil:
+				t.Errorf("want no error, got %v", err)
+			case tt.err != nil && !errors.Is(err, tt.err):
+				t.Errorf("want %v, got %v", tt.err, err)
+			}
+		})
+	}
+}
+
+// The time checks keep samesame's clock_skew and max_validity, which
+// Cloudflare's web-bot-auth crate 0.9.0 does not have. Otherwise they follow
+// the crate. created is checked first, then expires, both before the key is
+// looked up and before the cryptographic check. A signature is expired from
+// the instant expires names, here moved by the skew.
+func TestVerifyTimeWindow(t *testing.T) {
+	t.Parallel()
+
+	pub, _ := loadEd25519(t)
+	created, expires := time.Unix(1735689600, 0), time.Unix(1735693200, 0)
+	for _, tt := range []struct {
+		name        string
+		now         time.Time // time.Now when zero
+		skew        time.Duration
+		noKey       bool
+		input, sig  string // empty keeps the StandardTestVector's
+		wantOutcome Outcome
+		err         error
+	}{
+		{name: "created less the skew", now: created.Add(-time.Minute), wantOutcome: OutcomeVerified},
+		{name: "a nanosecond before created less the skew", now: created.Add(-time.Minute - time.Nanosecond), wantOutcome: OutcomeInvalid, err: ErrNotYetValid},
+		{name: "a nanosecond before expires plus the skew", now: expires.Add(time.Minute - time.Nanosecond), wantOutcome: OutcomeVerified},
+		{name: "expires plus the skew", now: expires.Add(time.Minute), wantOutcome: OutcomeInvalid, err: ErrExpired},
+		{name: "within the second expires names, with a nanosecond of skew", now: expires.Add(500 * time.Millisecond), skew: time.Nanosecond, wantOutcome: OutcomeInvalid, err: ErrExpired},
+		// test_verifying_as_web_bot_auth
+		{name: "expired long ago", wantOutcome: OutcomeInvalid, err: ErrExpired},
+		// test_verify_rejects_created_in_the_future
+		{name: "created an hour ahead", now: created.Add(-time.Hour), wantOutcome: OutcomeInvalid, err: ErrNotYetValid},
+		{
+			name:        "created checked before expires",
+			now:         time.Unix(1735650000, 0),
+			input:       `sig1=("@authority");created=1735693200;keyid="poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U";alg="ed25519";expires=1735600000;tag="web-bot-auth"`,
+			wantOutcome: OutcomeInvalid,
+			err:         ErrNotYetValid,
+		},
+		{name: "time checked before the signature", now: expires.Add(time.Hour), sig: flipSignatureByte(t, stdSignature, "sig1"), wantOutcome: OutcomeInvalid, err: ErrExpired},
+		{name: "time checked before the key", now: expires.Add(time.Hour), noKey: true, wantOutcome: OutcomeInvalid, err: ErrExpired},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			opts := VerifierOptions{AllowTestKeys: true, ClockSkew: tt.skew}
+			if !tt.noKey {
+				opts.StaticKeys = []crypto.PublicKey{pub}
+			}
+			if !tt.now.IsZero() {
+				opts.Now = func() time.Time { return tt.now }
+			}
+			v, err := NewVerifier(opts)
+			if err != nil {
+				t.Fatalf("NewVerifier: %v", err)
+			}
+
+			r := httptest.NewRequest(http.MethodGet, "https://example.com/", nil)
+			r.Header.Set("Signature-Input", cmp.Or(tt.input, stdSignatureInput))
+			r.Header.Set("Signature", cmp.Or(tt.sig, stdSignature))
+
+			_, err = v.Verify(r)
+			if got := OutcomeOf(err); got != tt.wantOutcome {
+				t.Fatalf("outcome: want %s, got %s (%v)", tt.wantOutcome, got, err)
+			}
+			if tt.err != nil && !errors.Is(err, tt.err) {
+				t.Errorf("error: want %v, got %v", tt.err, err)
 			}
 		})
 	}
@@ -682,8 +1208,27 @@ func TestVerify(t *testing.T) {
 				r.Header.Set("Signature", sig)
 				return r
 			},
-			wantOutcome: OutcomeInvalid,
-			err:         ErrBadSignature,
+			// test_verify_rejects_shared_hmac
+			wantOutcome: OutcomeUnverified,
+			err:         ErrUnsupportedAlgorithm,
+		},
+		{
+			// The key's algorithm decides, as in Cloudflare's web-bot-auth
+			// crate 0.9.0.
+			name: "signature without alg",
+			opts: VerifierOptions{Resolver: good},
+			request: func(t *testing.T) *http.Request {
+				r := sign(t, samesame.SignerOptions{})
+				r.Header.Del("Signature-Input")
+				r.Header.Del("Signature")
+				signCustom(t, r, key, "sig1", profile().SignAlg(false), httpsign.NewFields().AddHeader("@authority").AddDictHeader("signature-agent", "sig1"))
+				if strings.Contains(r.Header.Get("Signature-Input"), "alg=") {
+					t.Fatalf("signature has alg: %s", r.Header.Get("Signature-Input"))
+				}
+				return r
+			},
+			wantOutcome:    OutcomeVerified,
+			wantIdentifier: true,
 		},
 		{
 			name:        "nonce required but absent",
@@ -717,6 +1262,8 @@ func TestVerify(t *testing.T) {
 			err:         ErrTooManySignatures,
 		},
 		{
+			// Both name ed25519, so neither is preferred, and the verifier
+			// does not try each until one verifies.
 			name: "one bad signature and one good one",
 			opts: VerifierOptions{Resolver: good},
 			request: func(t *testing.T) *http.Request {
@@ -726,8 +1273,9 @@ func TestVerify(t *testing.T) {
 				signCustom(t, r, key, "good", profile(), httpsign.NewFields().AddHeader("@authority").AddDictHeader("signature-agent", "sig1"))
 				return r
 			},
-			wantOutcome:    OutcomeVerified,
-			wantIdentifier: true,
+			wantOutcome: OutcomeInvalid,
+			err:         ErrAmbiguous,
+			wantStatus:  http.StatusForbidden,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -870,8 +1418,10 @@ func TestVerifyRepeats(t *testing.T) {
 			err:         ErrMalformedSignature,
 		},
 		{
+			// sig2 names an algorithm that is not accepted, so sig1 is
+			// the signature verified, and sig2 is never checked.
 			name:        "component covered twice by another signature",
-			input:       []string{in + `, sig2=("@authority" "@authority");created=1735689600;keyid="poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U";expires=1735693200;tag="web-bot-auth"`},
+			input:       []string{in + `, sig2=("@authority" "@authority");created=1735689600;keyid="poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U";alg="rsa-pss-sha512";expires=1735693200;tag="web-bot-auth"`},
 			signature:   []string{sig + ", sig2=:AA==:"},
 			wantOutcome: OutcomeVerified,
 		},
