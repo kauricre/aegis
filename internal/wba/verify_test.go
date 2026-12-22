@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -737,6 +738,16 @@ func TestCheckNestedCoverage(t *testing.T) {
 		{name: "signature with a false Boolean beside key", components: `"signature";key="agent";req=?0`, err: ErrProfile},
 		// The crate compares parameters as sets.
 		{name: "parameters in another order", agent: `("@authority" "x";req;tr)`, components: `"x";tr;req ` + s + " " + i},
+		{name: "parameter with another value", agent: `("@authority" "x";req=1)`, components: `"x";req=2 ` + s + " " + i, err: ErrProfile},
+		{name: "extra parameter", agent: `("@authority" "x";req)`, components: `"x";req;tr ` + s + " " + i, err: ErrProfile},
+		{name: "Token and String", agent: `("@authority" x)`, components: `"x" ` + s + " " + i, err: ErrProfile},
+		{name: "Integer and String parameter", agent: `("@authority" "x";req=1)`, components: `"x";req="1" ` + s + " " + i, err: ErrProfile},
+		{name: "Integer and Decimal parameter", agent: `("@authority" "x";req=1)`, components: `"x";req=1.0 ` + s + " " + i, err: ErrProfile},
+		{name: "true Boolean and String parameter", agent: `("@authority" "x";req)`, components: `"x";req="?1" ` + s + " " + i, err: ErrProfile},
+		{name: "separator inside a String parameter", agent: `("@authority" "x";req="1;tr")`, components: `"x";req="1";tr ` + s + " " + i, err: ErrProfile},
+		{name: "Decimal written with another number of digits", agent: `("@authority" "x";req=1.5)`, components: `"x";req=1.50 ` + s + " " + i},
+		// Decimals compare with ==, which holds for -0.0 and 0.0.
+		{name: "Decimal zero with another sign", agent: `("@authority" "x";req=-0.0)`, components: `"x";req=0.0 ` + s + " " + i},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -756,6 +767,41 @@ func TestCheckNestedCoverage(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Guards against nested coverage looking up each component of the covered
+// signature with a scan of the covering one. That made Verify quadratic in the
+// header size before any key or signature is checked, so 50,000 components
+// took 26 seconds of CPU in every mode. The linear check takes well under a
+// second even with the race detector. The test is not parallel so that other
+// tests do not slow it.
+func TestVerifyNestedCoverageIsLinear(t *testing.T) {
+	v, err := NewVerifier(VerifierOptions{})
+	if err != nil {
+		t.Fatalf("NewVerifier: %v", err)
+	}
+
+	components := make([]string, 50000)
+	for n := range components {
+		components[n] = fmt.Sprintf(`"x%d"`, n)
+	}
+	list := strings.Join(components, " ")
+	r := httptest.NewRequest(http.MethodGet, "https://example.com/", nil)
+	r.Header.Set("Signature-Input", `sig1=("@authority" "signature";key="k" "signature-input";key="k" `+list+`);created=1735689600;expires=1735693200;keyid="test";tag="web-bot-auth", k=(`+list+")")
+	r.Header.Set("Signature", "sig1=:AA==:, k=:AA==:")
+
+	start := time.Now()
+	_, err = v.Verify(r)
+	elapsed := time.Since(start)
+	// Expiry is checked after nested coverage, so this error shows the check
+	// passed.
+	if !errors.Is(err, ErrExpired) {
+		t.Errorf("want %v, got %v", ErrExpired, err)
+	}
+	if elapsed > 5*time.Second {
+		t.Errorf("Verify took %s for 50,000 nested components", elapsed)
+	}
+	t.Logf("Verify took %s for 50,000 nested components", elapsed)
 }
 
 // The time checks keep samesame's clock_skew and max_validity, which
