@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -311,6 +312,119 @@ func TestFetcherJWKSetURL(t *testing.T) {
 	}
 	if got := srv.lastRequest().URL.RequestURI(); got != "/keys/jwks.json?v=2" {
 		t.Errorf("request: want /keys/jwks.json?v=2, got %s", got)
+	}
+}
+
+// A path that only decodes to the well-known path is fetched with its escape,
+// so it names another resource and gets the rules of a JWK Set URL.
+func TestFetcherEscapedWellKnownPath(t *testing.T) {
+	t.Parallel()
+
+	key := mustGenerate(t, "ed25519")
+	srv := newTestDirectoryServer(t, jwkSetHandler(t, key, "application/jwk-set+json"))
+	f := fetcherFor(t, srv, FetcherOptions{}, nil)
+	const escaped = "/.well-known%2Fhttp-message-signatures-directory"
+	u, err := url.Parse(srv.srv.URL + escaped)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir, id, err := f.Resolve(context.Background(), Lookup{URLs: []*url.URL{u}})
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if _, ok := dir.Key(mustThumbprint(t, key.Public()), time.Now()); !ok {
+		t.Errorf("key with an operator kid was dropped: %v", dir.Invalid)
+	}
+	if want := srv.srv.URL + escaped; id.String() != want {
+		t.Errorf("identifier: want %s, got %s", want, id)
+	}
+	if got := srv.lastRequest().URL.EscapedPath(); got != escaped {
+		t.Errorf("request: want %s, got %s", escaped, got)
+	}
+
+	// The same JWK Set at the well-known path itself is refused.
+	if _, err := resolve(context.Background(), f, srv.identifier(t)); !errors.Is(err, ErrNotADirectory) {
+		t.Errorf("well-known path: want %v, got %v", ErrNotADirectory, err)
+	}
+}
+
+// A fetch at the well-known path asks for a key directory only. Any other
+// fetch, the origin of an origin-only lookup included, asks for a JWK Set, so a
+// server that negotiates content does not answer 406.
+func TestFetcherAccept(t *testing.T) {
+	t.Parallel()
+
+	key := mustGenerate(t, "ed25519")
+	keyID := mustThumbprint(t, key.Public())
+	jwks := jwkSetHandler(t, key, "application/jwk-set+json")
+	const jwkSetAccept = "application/jwk-set+json, application/json;q=0.9, */*;q=0.8"
+
+	for _, tt := range []struct {
+		name      string
+		wellKnown http.Handler // serves the well-known path
+		paths     []string     // the lookup's URLs, as paths on the server
+		want      []string     // the Accept header of each request
+	}{
+		{
+			name:      "JWK Set URL",
+			wellKnown: http.NotFoundHandler(),
+			paths:     []string{"/keys/jwks.json"},
+			want:      []string{jwkSetAccept},
+		},
+		{
+			name:      "well-known URL",
+			wellKnown: mustDirectoryHandler(t, key),
+			paths:     []string{WellKnownPath},
+			want:      []string{MediaTypeDirectory},
+		},
+		{
+			name:      "origin without a well-known directory",
+			wellKnown: http.NotFoundHandler(),
+			paths:     []string{WellKnownPath, ""},
+			want:      []string{MediaTypeDirectory, jwkSetAccept},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			srv := newTestDirectoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == WellKnownPath:
+					tt.wellKnown.ServeHTTP(w, r)
+				case !strings.Contains(r.Header.Get("Accept"), "application/jwk-set+json"):
+					w.WriteHeader(http.StatusNotAcceptable)
+				default:
+					jwks.ServeHTTP(w, r)
+				}
+			}))
+			f := fetcherFor(t, srv, FetcherOptions{}, nil)
+			var lookup Lookup
+			for _, p := range tt.paths {
+				u, err := url.Parse(srv.srv.URL + p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				lookup.URLs = append(lookup.URLs, u)
+			}
+
+			dir, _, err := f.Resolve(context.Background(), lookup)
+			if err != nil {
+				t.Errorf("Resolve: %v", err)
+			} else if _, ok := dir.Key(keyID, time.Now()); !ok {
+				t.Errorf("directory does not have %s: %v", keyID, dir.Invalid)
+			}
+
+			srv.mu.Lock()
+			defer srv.mu.Unlock()
+			var got []string
+			for _, r := range srv.lastReqs {
+				got = append(got, r.Header.Get("Accept"))
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("Accept:\nwant %q\ngot  %q", tt.want, got)
+			}
+		})
 	}
 }
 
