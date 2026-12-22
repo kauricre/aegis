@@ -733,6 +733,8 @@ func TestCheckNestedCoverage(t *testing.T) {
 		{name: "nested signature that is not an inner list", agent: "?1", components: s + " " + i, err: ErrProfile},
 		{name: "signature named in another case", components: `"Signature";key="agent" "@path" ` + a, err: ErrProfile},
 		{name: "signature with another parameter beside key", components: `"signature";key="agent";req`},
+		// The crate drops a false Boolean before it counts the parameters.
+		{name: "signature with a false Boolean beside key", components: `"signature";key="agent";req=?0`, err: ErrProfile},
 		// The crate compares parameters as sets.
 		{name: "parameters in another order", agent: `("@authority" "x";req;tr)`, components: `"x";tr;req ` + s + " " + i},
 	} {

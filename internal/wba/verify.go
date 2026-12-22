@@ -457,7 +457,18 @@ func checkNestedCoverage(sigInputs *httpsfv.Dictionary, label string) error {
 	outer, _ := m.(httpsfv.InnerList)
 	for _, item := range outer.Items {
 		name, _ := item.Value.(string)
-		if !strings.EqualFold(name, "signature") || !slices.Equal(item.Params.Names(), []string{"key"}) {
+		if !strings.EqualFold(name, "signature") {
+			continue
+		}
+		// The crate drops a Boolean parameter that is false before it counts
+		// the parameters, as componentID does.
+		var params []string
+		for _, n := range item.Params.Names() {
+			if v, _ := item.Params.Get(n); v != false {
+				params = append(params, n)
+			}
+		}
+		if !slices.Equal(params, []string{"key"}) {
 			continue
 		}
 		k, _ := item.Params.Get("key")
