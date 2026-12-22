@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -455,6 +454,10 @@ func checkNestedCoverage(sigInputs *httpsfv.Dictionary, label string) error {
 	// list.
 	m, _ := sigInputs.Get(label)
 	outer, _ := m.(httpsfv.InnerList)
+	// Built on the first covered signature, so a request that covers none
+	// pays nothing. A scan per component instead would make this quadratic in
+	// the header size.
+	var have map[string]bool
 	for _, item := range outer.Items {
 		name, _ := item.Value.(string)
 		if !strings.EqualFold(name, "signature") {
@@ -482,13 +485,27 @@ func checkNestedCoverage(sigInputs *httpsfv.Dictionary, label string) error {
 		if !ok {
 			return fmt.Errorf("%w: covered signature %q has no Signature-Input inner list", ErrProfile, key)
 		}
+		if have == nil {
+			have = make(map[string]bool, len(outer.Items))
+			for _, it := range outer.Items {
+				id, err := itemKey(it)
+				if err != nil {
+					return fmt.Errorf("%w: %w", ErrMalformedSignature, err)
+				}
+				have[id] = true
+			}
+		}
 		input := httpsfv.NewItem("signature-input")
 		input.Params.Add("key", key)
-		if !containsItem(outer.Items, input) {
+		if id, _ := itemKey(input); !have[id] {
 			return fmt.Errorf("%w: covered signature %q without its Signature-Input member", ErrProfile, key)
 		}
 		for _, c := range inner.Items {
-			if !containsItem(outer.Items, c) {
+			id, err := itemKey(c)
+			if err != nil {
+				return fmt.Errorf("%w: %w", ErrMalformedSignature, err)
+			}
+			if !have[id] {
 				return fmt.Errorf("%w: covered signature %q has a component that is not covered", ErrProfile, key)
 			}
 		}
@@ -496,23 +513,27 @@ func checkNestedCoverage(sigInputs *httpsfv.Dictionary, label string) error {
 	return nil
 }
 
-// containsItem reports whether items holds want. Items compare as in
-// Cloudflare's web-bot-auth crate 0.9.0, whose parameters compare as sets.
-func containsItem(items []httpsfv.Item, want httpsfv.Item) bool {
-	return slices.ContainsFunc(items, func(it httpsfv.Item) bool {
-		names := it.Params.Names()
-		if !reflect.DeepEqual(it.Value, want.Value) || len(names) != len(want.Params.Names()) {
-			return false
-		}
-		for _, n := range names {
-			got, _ := it.Params.Get(n)
-			wanted, ok := want.Params.Get(n)
-			if !ok || !reflect.DeepEqual(got, wanted) {
-				return false
-			}
-		}
-		return true
-	})
+// itemKey returns the identity of an item as Cloudflare's web-bot-auth crate
+// 0.9.0 compares them, which is its value and its parameters as a set. The
+// parameters are serialized sorted by name. A structured field serialization
+// parses back to the item it came from, so two items get one key only when
+// they are equal.
+func itemKey(it httpsfv.Item) (string, error) {
+	id := httpsfv.NewItem(zeroSign(it.Value))
+	for _, n := range slices.Sorted(slices.Values(it.Params.Names())) {
+		v, _ := it.Params.Get(n)
+		id.Params.Add(n, zeroSign(v))
+	}
+	return httpsfv.Marshal(id)
+}
+
+// zeroSign turns the Decimal -0.0 into 0.0. The two are equal but serialize
+// differently.
+func zeroSign(v any) any {
+	if d, ok := v.(float64); ok && d == 0 {
+		return 0.0
+	}
+	return v
 }
 
 // signedMember returns the Signature-Agent member that the signature labelled
