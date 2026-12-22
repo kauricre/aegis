@@ -62,10 +62,11 @@ server in front of Caddy that ends HTTPS, see
 
 `verified` says which agent signed a request, not that the agent is one to
 trust: anyone who serves a key directory over HTTPS can sign requests that get
-`verified`. Grant access by `{web_bot_auth.agent}`, as here. Route on
-`verified` alone, as `require` does, only where any agent may have access, or
-where [`allowed_hosts`](#settings) limits discovery to the hosts of agents you
-trust.
+`verified`. Grant access by the full `{web_bot_auth.agent}`, as here. Route on
+`verified` alone, as `require` does, only where any agent may have access.
+[`allowed_hosts`](#settings) limits the hosts Aegis downloads key directories
+from, but a key directory at any URL on a listed host counts, so it does not
+pin an agent.
 
 ## Check the setup
 
@@ -141,7 +142,7 @@ headers and logs:
 | `{web_bot_auth.outcome}` | `verified`, `invalid` or `unverified` |
 | `{web_bot_auth.signed}` | `false` when the request has no Web Bot Auth signature (reason `no_signature`), else `true` |
 | `{web_bot_auth.reason}` | why the request is not verified, as one of the codes below; empty when verified |
-| `{web_bot_auth.agent}` | the full URL of the agent's key directory, for example `https://chatgpt.com/.well-known/http-message-signatures-directory`; empty unless verified |
+| `{web_bot_auth.agent}` | the full URL Aegis downloaded the agent's key directory from, without its query, for example `https://chatgpt.com/.well-known/http-message-signatures-directory`; see [Signature-Agent](#signature-agent); empty unless verified |
 | `{web_bot_auth.keyid}` | the thumbprint of the key that verified the signature; empty unless verified |
 | `{web_bot_auth.label}` | the label of the signature that verified; empty unless verified |
 
@@ -177,6 +178,48 @@ header >Web-Bot-Auth-Outcome {web_bot_auth.outcome}
 
 A request that `web_bot_auth` blocks gets no deferred header; a `header` in
 `handle_errors` can set it there.
+
+## Signature-Agent
+
+An agent names its key directory in the `Signature-Agent` header. Aegis reads
+it as
+[`draft-ietf-webbotauth-httpsig-protocol-01`](https://datatracker.ietf.org/doc/draft-ietf-webbotauth-httpsig-protocol-01/)
+defines it, and where the draft leaves a case open, as Cloudflare's
+`web-bot-auth` crate 0.9.0 does. These forms verify:
+
+| `Signature-Agent` | Aegis downloads | `{web_bot_auth.agent}` |
+|---|---|---|
+| `sig1="https://agent.example/jwks.json"` | that URL | `https://agent.example/jwks.json` |
+| `sig1="https://agent.example/.well-known/http-message-signatures-directory"` | that URL | that URL |
+| `sig1="https://agent.example"` | `https://agent.example/.well-known/http-message-signatures-directory`, and only when that answers `404` or `410`, `https://agent.example` itself | the URL that answered |
+| `"https://chatgpt.com"`, the older single-string form that ChatGPT sends | `https://chatgpt.com/.well-known/http-message-signatures-directory` only | that URL |
+
+The agent value is the URL that answered, without its query, with the scheme
+and host in lowercase and without the port `443`. A key directory at the
+well-known path must be served as
+`application/http-message-signatures-directory+json`, and Aegis ignores a key
+there whose `kid` is not the key's thumbprint. At any other URL, any media
+type is accepted, a `kid` is the agent's own label, and keys are matched by
+thumbprint.
+
+The signature must cover the member it is attributed to:
+`"signature-agent";key="sig1"` covers the member `sig1`, whatever the
+signature's label. The bare `"signature-agent"` covers the whole header, which
+works only when the header holds one member without a parameter. A signature
+that covers several members is attributed to the one named like its label.
+These get `invalid` with reason `profile`: a `Signature-Agent` header that the
+signature does not cover, a covered member that the header does not have,
+several covered members none of which is named like the label, and a bare
+`"signature-agent"` over several members.
+
+A member with a parameter, such as `;type=cimd`, is ignored, so a signature
+that covers it gets `unverified` with reason `key_unknown`. So does a URL with
+a user name or a fragment, and the single-string form covered as
+`"signature-agent";key=...`. A header that does not parse, is empty, has a
+member that is not a String, or has a member without a parameter that is not
+an `https` URL with a host gets `invalid` with reason `malformed`.
+
+What each value costs in downloads is under [Settings](#settings).
 
 ## Modes
 
@@ -224,9 +267,11 @@ example.com {
 ```
 
 `require` lets every `verified` request through, whichever agent signed it. To
-let only some agents through, set [`allowed_hosts`](#settings) in that
-`web_bot_auth`: requests from agents on other hosts then get `unverified` and
-the challenge.
+let only some agents through, route on the full `{web_bot_auth.agent}` of each,
+as in [Minimal Caddyfile](#minimal-caddyfile), and refuse the others.
+[`allowed_hosts`](#settings) in that `web_bot_auth` gives requests from agents
+on other hosts `unverified` and the challenge, but lets through an agent that
+names a key directory at any URL on a listed host.
 
 Blocked requests go through Caddy's error handling, so `handle_errors` can
 change the response, and the `{web_bot_auth.*}` placeholders are set there.
@@ -302,7 +347,7 @@ web_bot_auth {
 
 | Setting | What it sets | Default (samesame v1.0.0) |
 |---|---|---|
-| `allowed_hosts` | the only hosts whose key directories are downloaded | any host |
+| `allowed_hosts` | the only hosts that key directories are downloaded from, at any URL on them | any host |
 | `fetch_timeout` | how long one key directory download may take | `5s` |
 | `max_directory_size` | the largest key directory accepted, after decompression | `64KiB`; Aegis also accepts at most 32 keys |
 | `ttl` | how long a downloaded key directory stays fresh when its response sets no cache lifetime | `1h`; a response with `no-store` or `no-cache` stays fresh for `min_ttl` |
@@ -356,14 +401,31 @@ Discovery is open by default: Aegis downloads the key directory of any agent
 that signs a request. Aegis downloads only over HTTPS, follows no
 redirects, and connects only to public addresses; no setting changes that.
 Anyone who serves a key directory from a public HTTPS host can therefore sign
-requests that get `verified`. To trust only some agents, match
-`{web_bot_auth.agent}` in routes or set `allowed_hosts`.
+requests that get `verified`. To trust only some agents, match the full
+`{web_bot_auth.agent}` in routes.
+
+Each distinct key URL that agents name costs a download. Aegis caches each
+`Signature-Agent` value it has looked up as an entry of its own, so the same
+value is downloaded again only once its key directory goes stale or, after a
+failure, once the wait that `negative_ttl` sets has passed, and two values
+that differ in path or query are downloaded separately. A value that names
+only an origin can cost two downloads, of the well-known URL and then of the
+origin itself, and its well-known URL is downloaded once for each query such a
+value carries. One host can therefore receive as many downloads as distinct
+URLs are named on it. In all, at most `max_concurrent_fetches` downloads run
+at once and at most `max_cache_entries` values are cached; when the cache is
+full, each new value pushes out another, preferring one that is stale and not
+waiting after a failure. `allowed_hosts` is the setting that limits which
+hosts Aegis contacts.
 
 `allowed_hosts` limits discovery to the listed hosts. A correctly signed
 request from an agent on any other host gets `unverified` with reason
-`discovery_failed`, and Aegis never downloads that agent's key directory.
-Write each host as it appears in the agent's `Signature-Agent` header:
-lowercase, with the port only when it is not 443.
+`discovery_failed`, and Aegis never contacts that host. On a listed host, a
+key directory at any URL counts, because an agent may name any URL as its key
+directory, also a path where the host's users publish files: `allowed_hosts
+chatgpt.com` admits more than ChatGPT's agent. To pin an agent, match its full
+`{web_bot_auth.agent}` in routes. Write each host of the agent's
+`Signature-Agent` value in lowercase, with the port only when it is not 443.
 
 ```caddyfile
 web_bot_auth {

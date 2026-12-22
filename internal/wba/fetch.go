@@ -78,9 +78,7 @@ type FetcherOptions struct {
 	MaxCacheEntries int
 
 	// MaxConcurrentFetches caps fetches in flight across all origins.
-	// Fetches of the same identifier are coalesced, and a directory
-	// identifier is one per origin, so each origin already has at most one
-	// fetch in flight (protocol draft Appendix C.3). Defaults to
+	// Lookups with the same Key are coalesced. Defaults to
 	// DefaultMaxConcurrentFetches.
 	MaxConcurrentFetches int
 
@@ -109,8 +107,8 @@ type FetcherOptions struct {
 	Now func() time.Time
 }
 
-// Fetcher resolves Signature-Agent identifiers to key directories over
-// HTTPS, with caching. It implements KeyResolver.
+// Fetcher finds the key directories of Signature-Agent members over HTTPS,
+// with caching. It implements KeyResolver.
 type Fetcher struct {
 	opts   FetcherOptions
 	client *http.Client
@@ -123,6 +121,7 @@ type Fetcher struct {
 
 type cacheEntry struct {
 	dir          *Directory
+	source       *url.URL // the URL dir was fetched from
 	etag         string
 	lastModified string
 	freshUntil   time.Time
@@ -205,69 +204,100 @@ func NewFetcher(opts FetcherOptions) *Fetcher {
 	}
 }
 
-// Resolve returns the key directory at identifier, from cache when fresh.
+// Resolve returns the key directory that lookup finds, from cache when
+// fresh, and the identifier of the URL it came from. The whole lookup is
+// cached under its Key.
 //
-// A failed fetch never evicts a cached directory (protocol draft Section
-// 6.10): the last good directory keeps being returned until a fetch
-// succeeds. A successful fetch always replaces it, even if keys disappear.
-func (f *Fetcher) Resolve(ctx context.Context, identifier *url.URL) (*Directory, error) {
-	if identifier.Scheme != "https" {
-		return nil, fmt.Errorf("%w: %s is not https", ErrFetchRefused, identifier)
-	}
-	if len(f.opts.AllowedHosts) != 0 && !slices.Contains(f.opts.AllowedHosts, identifier.Host) {
-		return nil, fmt.Errorf("%w: host %s is not allowed", ErrFetchRefused, identifier.Host)
+// A failed lookup never evicts a cached directory (protocol draft Section
+// 6.10). The last good directory keeps being returned until a lookup
+// succeeds. A successful lookup always replaces it, even if keys disappear.
+func (f *Fetcher) Resolve(ctx context.Context, lookup Lookup) (*Directory, *url.URL, error) {
+	for _, u := range lookup.URLs {
+		if u.Scheme != "https" {
+			return nil, nil, fmt.Errorf("%w: %s is not https", ErrFetchRefused, u)
+		}
+		if len(f.opts.AllowedHosts) != 0 && !slices.Contains(f.opts.AllowedHosts, u.Host) {
+			return nil, nil, fmt.Errorf("%w: host %s is not allowed", ErrFetchRefused, u.Host)
+		}
 	}
 
-	key := identifier.String()
+	key := lookup.Key()
 	now := f.opts.Now()
 
 	f.mu.Lock()
 	e := f.cache[key]
 	switch {
 	case e != nil && e.dir != nil && now.Before(e.freshUntil):
+		dir, source := e.dir, e.source
 		f.mu.Unlock()
-		return e.dir, nil
+		return dir, IdentifierOf(source), nil
 	case e != nil && now.Before(e.retryAfter):
-		dir, err := e.dir, e.lastFailure
+		dir, source, err := e.dir, e.source, e.lastFailure
 		f.mu.Unlock()
 		if dir != nil {
-			return dir, nil
+			return dir, IdentifierOf(source), nil
 		}
-		return nil, err
+		return nil, nil, err
 	}
 	f.mu.Unlock()
 
 	// Detach from the caller's cancellation: other callers may be waiting
 	// on this fetch. f.opts.Timeout still bounds it.
 	ch := f.group.DoChan(key, func() (any, error) {
-		return f.refresh(context.WithoutCancel(ctx), identifier)
+		return f.refresh(context.WithoutCancel(ctx), key, lookup)
 	})
 	select {
 	case res := <-ch:
 		if res.Err != nil {
-			return nil, res.Err
+			return nil, nil, res.Err
 		}
-		return res.Val.(*Directory), nil
+		r := res.Val.(resolved)
+		return r.dir, r.identifier, nil
 	case <-ctx.Done():
 		// The fetch keeps running for other callers and fills the cache.
-		return nil, fmt.Errorf("%w: %w", ErrFetchFailed, ctx.Err())
+		return nil, nil, fmt.Errorf("%w: %w", ErrFetchFailed, ctx.Err())
 	}
 }
 
-// refresh fetches identifier and updates the cache. It returns the cached
-// directory when the fetch fails and one exists.
-func (f *Fetcher) refresh(ctx context.Context, identifier *url.URL) (*Directory, error) {
-	key := identifier.String()
+// resolved is a directory that a lookup found, with its identifier.
+type resolved struct {
+	dir        *Directory
+	identifier *url.URL
+}
 
+// refresh runs lookup and updates its cache entry, under key. It returns the
+// cached directory when the lookup fails and one exists.
+func (f *Fetcher) refresh(ctx context.Context, key string, lookup Lookup) (resolved, error) {
 	f.mu.Lock()
 	prev := f.cache[key]
-	var etag, lastModified string
+	var (
+		etag, lastModified string
+		source             *url.URL
+	)
 	if prev != nil && prev.dir != nil {
-		etag, lastModified = prev.etag, prev.lastModified
+		etag, lastModified, source = prev.etag, prev.lastModified, prev.source
 	}
 	f.mu.Unlock()
 
-	res, err := f.fetch(ctx, identifier, etag, lastModified)
+	var (
+		res     fetchResult
+		err     error
+		fetched *url.URL
+	)
+	for _, u := range lookup.URLs {
+		fetched = u
+		// Validators belong to the URL that served the cached directory.
+		var et, lm string
+		if source != nil && source.String() == u.String() {
+			et, lm = etag, lastModified
+		}
+		res, err = f.fetch(ctx, u, et, lm)
+		// Only absence moves on to the next URL. A directory that is present
+		// must pass on its own.
+		if err == nil || (res.status != http.StatusNotFound && res.status != http.StatusGone) {
+			break
+		}
+	}
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -283,7 +313,7 @@ func (f *Fetcher) refresh(ctx context.Context, identifier *url.URL) (*Directory,
 	if err == nil && res.notModified && e.dir == nil {
 		// The entry was evicted while the conditional request was in
 		// flight, so there is nothing to revalidate.
-		err = fmt.Errorf("%w: %s: 304 without a cached directory", ErrFetchFailed, identifier)
+		err = fmt.Errorf("%w: %s: 304 without a cached directory", ErrFetchFailed, fetched)
 	}
 
 	if err != nil {
@@ -291,13 +321,14 @@ func (f *Fetcher) refresh(ctx context.Context, identifier *url.URL) (*Directory,
 		e.lastFailure = err
 		e.retryAfter = now.Add(f.backoff(e.failures, res.retryAfter))
 		if e.dir != nil {
-			return e.dir, nil
+			return resolved{e.dir, IdentifierOf(e.source)}, nil
 		}
-		return nil, err
+		return resolved{}, err
 	}
 
 	if !res.notModified {
 		e.dir = res.dir
+		e.source = fetched
 		e.etag = res.etag
 		e.lastModified = res.lastModified
 	}
@@ -306,7 +337,7 @@ func (f *Fetcher) refresh(ctx context.Context, identifier *url.URL) (*Directory,
 	e.retryAfter = time.Time{}
 	e.lastFailure = nil
 
-	return e.dir, nil
+	return resolved{e.dir, IdentifierOf(e.source)}, nil
 }
 
 // backoff returns how long to wait after the nth consecutive failure:
@@ -338,6 +369,7 @@ func (f *Fetcher) evictLocked(now time.Time) {
 }
 
 type fetchResult struct {
+	status       int
 	dir          *Directory
 	notModified  bool
 	etag         string
@@ -378,6 +410,7 @@ func (f *Fetcher) fetch(ctx context.Context, identifier *url.URL, etag, lastModi
 	// discarded by then.
 	defer func() { _ = resp.Body.Close() }()
 
+	result.status = resp.StatusCode
 	result.retryAfter = parseRetryAfter(resp.Header.Get("Retry-After"), f.opts.Now())
 
 	switch {
@@ -391,9 +424,14 @@ func (f *Fetcher) fetch(ctx context.Context, identifier *url.URL, etag, lastModi
 		return result, fmt.Errorf("%w: %s: status %d", ErrFetchFailed, identifier, resp.StatusCode)
 	}
 
-	mt, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	if err != nil || mt != MediaTypeDirectory {
-		return result, fmt.Errorf("%w: %s: content type %q", ErrNotADirectory, identifier, resp.Header.Get("Content-Type"))
+	// Protocol draft Section 5.5.1 requires a media type only at the
+	// well-known URI. A JWK Set at another URL may serve other consumers.
+	wellKnown := identifier.Path == WellKnownPath
+	if wellKnown {
+		mt, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+		if err != nil || mt != MediaTypeDirectory {
+			return result, fmt.Errorf("%w: %s: content type %q", ErrNotADirectory, identifier, resp.Header.Get("Content-Type"))
+		}
 	}
 
 	// The transport decodes gzip transparently, so this limit applies
@@ -406,7 +444,7 @@ func (f *Fetcher) fetch(ctx context.Context, identifier *url.URL, etag, lastModi
 		return result, fmt.Errorf("%w: %s: over %d bytes", ErrDirectoryTooBig, identifier, f.opts.MaxBodySize)
 	}
 
-	dir, err := ParseDirectory(body, f.opts.Directory)
+	dir, err := parseDirectory(body, f.opts.Directory, wellKnown)
 	if err != nil {
 		return result, fmt.Errorf("%s: %w", identifier, err)
 	}

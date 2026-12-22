@@ -84,14 +84,17 @@ func TestConformance(t *testing.T) {
 	}
 }
 
-// directories is a wba.KeyResolver over fixed key directories, by URL.
+// directories is a wba.KeyResolver over fixed key directories, by URL. A URL
+// without one counts as a 404, so a lookup moves on to its next URL.
 type directories map[string]*wba.Directory
 
-func (d directories) Resolve(_ context.Context, id *url.URL) (*wba.Directory, error) {
-	if dir, ok := d[id.String()]; ok {
-		return dir, nil
+func (d directories) Resolve(_ context.Context, l wba.Lookup) (*wba.Directory, *url.URL, error) {
+	for _, u := range l.URLs {
+		if dir, ok := d[u.String()]; ok {
+			return dir, wba.IdentifierOf(u), nil
+		}
 	}
-	return nil, fmt.Errorf("no key directory at %s", id)
+	return nil, nil, fmt.Errorf("no key directory for %s", l.Key())
 }
 
 // vector is a Web Bot Auth test request.
@@ -207,8 +210,8 @@ var cloudflareVectors = []vector{
 // parallaxGrainVectors are the 17 requests of
 // ParallaxGrain/webbotauth-negative-vectors at commit b786dd8, licensed
 // CC0-1.0, that must not verify, each checked at the time the set gives. Each
-// name ends in the reason the set expects. samesame disagrees with the set
-// on 2 of them, marked below.
+// name ends in the reason the set expects. Aegis disagrees with the set on 2
+// of them, marked below.
 var parallaxGrainVectors = []vector{
 	{
 		name: "ParallaxGrain NV-01 target-not-covered", now: 1735689660,
@@ -333,6 +336,8 @@ var parallaxGrainVectors = []vector{
 		},
 		want: "unverified key_unknown",
 	},
+	// The bare component covers both members. Cloudflare's web-bot-auth crate
+	// 0.9.0 returns both to its caller, and Aegis does not pick one.
 	{
 		name: "ParallaxGrain NV-13 signature-agent-ambiguous-member", now: 1735689660,
 		method: "GET", url: "https://example.com/",
@@ -353,8 +358,8 @@ var parallaxGrainVectors = []vector{
 		},
 		want: "invalid profile",
 	},
-	// The set expects invalid, but samesame ignores a Signature-Agent member
-	// that is not https, which leaves it no key directory.
+	// A member that is not https fails the whole header, as in Cloudflare's
+	// web-bot-auth crate 0.9.0.
 	{
 		name: "ParallaxGrain NV-16 signature-agent-not-https", now: 1735689660,
 		method: "GET", url: "https://example.com/",
@@ -363,8 +368,11 @@ var parallaxGrainVectors = []vector{
 			"Signature-Input": `sig1=("@authority" "signature-agent";key="sig1");created=1735689600;keyid="poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U";alg="ed25519";expires=4889289600;tag="web-bot-auth"`,
 			"Signature":       `sig1=:Mwv2BtF7JrgdsyTdpxNJzjc7BMWu0IvufR7FjzCJaYx1VZFDvSFvqnCyHQOBpH5HUmGfMmZHwmp2LAKsFt6cCA==:`,
 		},
-		want: "unverified key_unknown",
+		want: "invalid malformed",
 	},
+	// The set expects invalid, because draft -00 allowed only an origin. Draft
+	// -01 makes a value with a path the URL of a JWK Set, which Aegis fetches.
+	// No key directory is served there.
 	{
 		name: "ParallaxGrain NV-17 signature-agent-not-origin", now: 1735689660,
 		method: "GET", url: "https://example.com/",
@@ -373,7 +381,7 @@ var parallaxGrainVectors = []vector{
 			"Signature-Input": `sig1=("@authority" "signature-agent";key="sig1");created=1735689600;keyid="poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U";alg="ed25519";expires=4889289600;tag="web-bot-auth"`,
 			"Signature":       `sig1=:vIPkgnOG178b20lu4tMkGgyEPpsAOOFODichdLIrrNt0Y/KMQtoLxWrODh4srzzLySJtihrYgoP4bLWV+jweDw==:`,
 		},
-		want: "unverified key_unknown",
+		want: "unverified discovery_failed",
 	},
 	{
 		name: "ParallaxGrain NV-18 signature-agent-unparsable", now: 1735689660,
