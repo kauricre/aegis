@@ -1,5 +1,5 @@
 # Only verified requests reach the API under /api/: require blocks invalid
-# requests with the status code samesame suggests, and unverified ones,
+# requests with the status code Aegis uses, and unverified ones,
 # unsigned ones included, with a 403 challenge that tells the agent how to
 # sign. Any agent that serves its key directory over HTTPS can get verified;
 # to let only some agents in, match the full {web_bot_auth.agent} of each.
