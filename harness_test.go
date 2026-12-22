@@ -28,6 +28,7 @@ import (
 	"github.com/caddyserver/caddy/v2"
 	"github.com/caddyserver/caddy/v2/caddyconfig"
 	_ "github.com/caddyserver/caddy/v2/modules/standard"
+	"github.com/kauricre/aegis/internal/wba"
 	"github.com/yaronf/httpsign"
 )
 
@@ -119,8 +120,8 @@ func serveSite(t *testing.T, scheme, global, directives string) site {
 	writeFile(t, keyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}))
 
 	// Key directories run on loopback with a test certificate, which
-	// samesame refuses unless told otherwise.
-	tweakFetcher = func(o *samesame.FetcherOptions) {
+	// wba refuses unless told otherwise.
+	tweakFetcher = func(o *wba.FetcherOptions) {
 		o.AllowPrivateAddresses = true
 		o.TLSConfig = &tls.Config{RootCAs: pool}
 	}

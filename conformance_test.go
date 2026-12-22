@@ -12,22 +12,22 @@ import (
 	"testing"
 	"time"
 
-	"github.com/TecharoHQ/samesame"
+	"github.com/kauricre/aegis/internal/wba"
 )
 
 func TestConformance(t *testing.T) {
-	dir, err := samesame.ParseDirectory([]byte(vectorDirectory), samesame.DirectoryOptions{AllowTestKeys: true})
+	dir, err := wba.ParseDirectory([]byte(vectorDirectory), wba.DirectoryOptions{AllowTestKeys: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys := directories{"https://signature-agent.test" + samesame.WellKnownPath: dir}
+	keys := directories{"https://signature-agent.test" + wba.WellKnownPath: dir}
 
 	// The vectors are signed at fixed times, some of them long expired, with
-	// the RFC 9421 test keys, which samesame refuses by default, and name a
+	// the RFC 9421 test keys, which wba refuses by default, and name a
 	// key directory on a host that does not exist. Only this hook, never
 	// config, reaches the verifier's clock and its source of keys.
 	var now atomic.Int64
-	tweakVerifier = func(o *samesame.VerifierOptions) {
+	tweakVerifier = func(o *wba.VerifierOptions) {
 		o.Now = func() time.Time { return time.Unix(now.Load(), 0) }
 		o.Resolver = keys
 	}
@@ -61,12 +61,12 @@ func TestConformance(t *testing.T) {
 				t.Errorf("response = %q, want %q", got, v.want)
 			}
 
-			// samesame alone, given the request as the agent sent it, must
-			// agree. web_bot_auth gives samesame an empty body, and the
-			// Content-Digest of NV-08 is that of an empty body, so if samesame
+			// wba alone, given the request as the agent sent it, must
+			// agree. web_bot_auth gives wba an empty body, and the
+			// Content-Digest of NV-08 is that of an empty body, so if wba
 			// ever compares the two, only this check notices that web_bot_auth
 			// still verifies NV-08.
-			verifier, err := samesame.NewVerifier(samesame.VerifierOptions{
+			verifier, err := wba.NewVerifier(wba.VerifierOptions{
 				Resolver:    keys,
 				MaxValidity: vectorValidity,
 				Now:         func() time.Time { return time.Unix(v.now, 0) },
@@ -77,17 +77,17 @@ func TestConformance(t *testing.T) {
 			alone := httptest.NewRequest(v.method, v.url, strings.NewReader(v.body))
 			alone.Header = r.Header
 			_, err = verifier.Verify(alone)
-			if want := samesame.OutcomeOf(err).String() + " " + reasonOf(err); got != want {
-				t.Errorf("response = %q, but samesame alone gives %q", got, want)
+			if want := wba.OutcomeOf(err).String() + " " + reasonOf(err); got != want {
+				t.Errorf("response = %q, but wba alone gives %q", got, want)
 			}
 		})
 	}
 }
 
-// directories is a samesame.KeyResolver over fixed key directories, by URL.
-type directories map[string]*samesame.Directory
+// directories is a wba.KeyResolver over fixed key directories, by URL.
+type directories map[string]*wba.Directory
 
-func (d directories) Resolve(_ context.Context, id *url.URL) (*samesame.Directory, error) {
+func (d directories) Resolve(_ context.Context, id *url.URL) (*wba.Directory, error) {
 	if dir, ok := d[id.String()]; ok {
 		return dir, nil
 	}
@@ -393,7 +393,7 @@ var parallaxGrainVectors = []vector{
 // repeatedLabelVectors repeat the label sig1, which RFC 9421 Sections 4.1 and
 // 4.2 forbid. Cloudflare's verifiers reject a repeat. samesame keeps the last
 // instance of each label, as RFC 9651 parses a dictionary, and checks only
-// that one. These vectors pin that answer, so a samesame release that starts
+// that one. These vectors pin that answer, so a change to wba that starts
 // rejecting fails them and the CHANGELOG can say so.
 var repeatedLabelVectors = []vector{
 	{

@@ -95,10 +95,11 @@ as `curl -k https://localhost:8443`, gets `unverified no_signature`.
 A signed request gets `verified` only when Aegis can download the agent's key
 directory: over HTTPS, with a publicly trusted certificate, from a public
 address. To send signed test requests, sign them with the `Signer` of
-[samesame](https://github.com/TecharoHQ/samesame), the library that Aegis
-checks signatures with, and serve the agent's key directory from a public
-HTTPS host; samesame's README shows both. A key directory on `localhost` or a
-private network gets `unverified` with reason `discovery_failed`.
+[samesame](https://github.com/TecharoHQ/samesame), the library whose
+verification code Aegis carries a copy of, and serve the agent's key directory
+from a public HTTPS host; samesame's README shows both. A key directory on
+`localhost` or a private network gets `unverified` with reason
+`discovery_failed`.
 
 ## Examples
 
@@ -184,7 +185,7 @@ requests are `unverified`.
 | `enforce` | passed on | blocked | passed on |
 | `require` | passed on | blocked | blocked with a challenge |
 
-A blocked request gets the status code samesame suggests for its reason: `400`
+A blocked request gets the status code Aegis uses for its reason: `400`
 for `malformed`, `429` for `replay`, and `403` for any other. A challenge is a
 `403` response with an `Accept-Signature` header that tells the agent how to
 sign its request.
@@ -269,8 +270,9 @@ Every setting is optional. `mode` is described in [Modes](#modes),
 `identity_header` in [Identity header](#identity-header), and `nonce_store`
 and `nonce_store_timeout` in [Shared nonce store](#shared-nonce-store).
 `nonce_store_timeout` is applied by Aegis, with a default of its own, `250ms`.
-The others go to [samesame](https://github.com/TecharoHQ/samesame), the library
-that checks the signatures, and an absent one keeps samesame's default.
+The others go to the code that checks the signatures, which Aegis copied from
+[samesame](https://github.com/TecharoHQ/samesame) v1.0.0, and an absent one
+keeps samesame's default.
 
 ```caddyfile
 web_bot_auth {
@@ -298,7 +300,7 @@ web_bot_auth {
 |---|---|---|
 | `allowed_hosts` | the only hosts whose key directories are downloaded | any host |
 | `fetch_timeout` | how long one key directory download may take | `5s` |
-| `max_directory_size` | the largest key directory accepted, after decompression | `64KiB`; samesame also accepts at most 32 keys |
+| `max_directory_size` | the largest key directory accepted, after decompression | `64KiB`; Aegis also accepts at most 32 keys |
 | `ttl` | how long a downloaded key directory stays fresh when its response sets no cache lifetime | `1h`; a response with `no-store` or `no-cache` stays fresh for `min_ttl` |
 | `min_ttl`, `max_ttl` | the shortest and longest time a downloaded key directory stays fresh, whatever its response or `ttl` says | `1m`, `24h` |
 | `negative_ttl` | the base of the wait after a failed download before the next one | `30s`: the first failure waits 15s to 30s, each further failure doubles the wait, a `Retry-After` raises it, and it never exceeds 5m |
@@ -320,7 +322,7 @@ and `nonce_store` is an object that names the module in `store`, next to the
 module's own settings: `"nonce_store": {"store": "<name>", ...}`.
 
 A stale key directory is downloaded again when a signed request names it.
-While those downloads fail, samesame keeps using the stale directory, so
+While those downloads fail, Aegis keeps using the stale directory, so
 `max_ttl` does not limit how long a key keeps verifying.
 
 Aegis remembers up to `max_cache_entries` agents whose key directory has been
@@ -331,7 +333,7 @@ such agents are running, and requests that name the same agent share one
 lookup. A request stops waiting when its client disconnects, and a lookup that
 no request waits for any more is dropped before it starts, so these requests
 queue no downloads for clients that are gone. A started lookup counts until
-samesame answers it, also once no request waits for it.
+it is answered, also once no request waits for it.
 
 All `web_bot_auth` directives with the same key discovery settings, in any
 site, share one cache of downloaded key directories. Those settings are
@@ -347,7 +349,7 @@ samesame's default, so a directive without `fetch_timeout` and one with
 `fetch_timeout 5s` starts a new cache.
 
 Discovery is open by default: Aegis downloads the key directory of any agent
-that signs a request. samesame downloads only over HTTPS, follows no
+that signs a request. Aegis downloads only over HTTPS, follows no
 redirects, and connects only to public addresses; no setting changes that.
 Anyone who serves a key directory from a public HTTPS host can therefore sign
 requests that get `verified`. To trust only some agents, match

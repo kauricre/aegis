@@ -27,6 +27,7 @@ import (
 	"github.com/caddyserver/caddy/v2"
 	"github.com/caddyserver/caddy/v2/caddyconfig"
 	"github.com/caddyserver/caddy/v2/caddyconfig/caddyfile"
+	"github.com/kauricre/aegis/internal/wba"
 )
 
 func TestRouteByOutcome(t *testing.T) {
@@ -106,27 +107,27 @@ func TestReasonOf(t *testing.T) {
 		err  error
 		want string
 	}{
-		{samesame.ErrNoSignature, "no_signature"},
-		{samesame.ErrMalformedSignature, "malformed"},
-		{samesame.ErrMalformedSignatureAgent, "malformed"},
-		{samesame.ErrInsecureTransport, "insecure_transport"},
-		{samesame.ErrProfile, "profile"},
-		{samesame.ErrNotYetValid, "not_yet_valid"},
-		{samesame.ErrExpired, "expired"},
-		{samesame.ErrValidityTooLong, "validity_too_long"},
-		{samesame.ErrBadSignature, "bad_signature"},
-		{samesame.ErrKeyUnknown, "key_unknown"},
-		{samesame.ErrDiscovery, "discovery_failed"},
-		{samesame.ErrNonceRequired, "nonce_required"},
-		{samesame.ErrReplay, "replay"},
-		{samesame.ErrNonceStore, "nonce_store"},
-		{samesame.ErrTooManySignatures, "too_many_signatures"},
+		{wba.ErrNoSignature, "no_signature"},
+		{wba.ErrMalformedSignature, "malformed"},
+		{wba.ErrMalformedSignatureAgent, "malformed"},
+		{wba.ErrInsecureTransport, "insecure_transport"},
+		{wba.ErrProfile, "profile"},
+		{wba.ErrNotYetValid, "not_yet_valid"},
+		{wba.ErrExpired, "expired"},
+		{wba.ErrValidityTooLong, "validity_too_long"},
+		{wba.ErrBadSignature, "bad_signature"},
+		{wba.ErrKeyUnknown, "key_unknown"},
+		{wba.ErrDiscovery, "discovery_failed"},
+		{wba.ErrNonceRequired, "nonce_required"},
+		{wba.ErrReplay, "replay"},
+		{wba.ErrNonceStore, "nonce_store"},
+		{wba.ErrTooManySignatures, "too_many_signatures"},
 		{errors.New("samesame: an error added after v1.0.0"), "other"},
 	} {
 		t.Run(tc.err.Error(), func(t *testing.T) {
 			// samesame returns each error in a VerifyError, most of them
 			// wrapped with details.
-			err := &samesame.VerifyError{Outcome: samesame.OutcomeInvalid, Err: fmt.Errorf("%w: details", tc.err)}
+			err := &wba.VerifyError{Outcome: wba.OutcomeInvalid, Err: fmt.Errorf("%w: details", tc.err)}
 			if got := reasonOf(err); got != tc.want {
 				t.Errorf("reasonOf = %q, want %q", got, tc.want)
 			}
@@ -190,14 +191,14 @@ func TestBlockedInvalidRequestStatus(t *testing.T) {
 		err  error
 		want int
 	}{
-		{samesame.ErrMalformedSignature, http.StatusBadRequest},
-		{samesame.ErrMalformedSignatureAgent, http.StatusBadRequest},
-		{samesame.ErrReplay, http.StatusTooManyRequests},
-		{samesame.ErrBadSignature, http.StatusForbidden},
+		{wba.ErrMalformedSignature, http.StatusBadRequest},
+		{wba.ErrMalformedSignatureAgent, http.StatusBadRequest},
+		{wba.ErrReplay, http.StatusTooManyRequests},
+		{wba.ErrBadSignature, http.StatusForbidden},
 	} {
 		// samesame returns each error in a VerifyError, most of them wrapped
 		// with details.
-		err := &samesame.VerifyError{Outcome: samesame.OutcomeInvalid, Err: fmt.Errorf("%w: details", tc.err)}
+		err := &wba.VerifyError{Outcome: wba.OutcomeInvalid, Err: fmt.Errorf("%w: details", tc.err)}
 		for _, mode := range []string{"enforce", "require"} {
 			t.Run(mode+" "+tc.err.Error(), func(t *testing.T) {
 				status, challenge := blockStatus(mode, err)
@@ -505,67 +506,67 @@ func TestAccessLogOfTwoDirectives(t *testing.T) {
 func TestSettingsReachSamesame(t *testing.T) {
 	for _, tc := range []struct {
 		name, settings, json string
-		fetcher              samesame.FetcherOptions
-		verifier             samesame.VerifierOptions
+		fetcher              wba.FetcherOptions
+		verifier             wba.VerifierOptions
 		nonceStoreSize       int
 	}{
 		// Without settings, every option keeps samesame's default.
-		{"no settings", "", `{}`, samesame.FetcherOptions{}, samesame.VerifierOptions{}, 0},
+		{"no settings", "", `{}`, wba.FetcherOptions{}, wba.VerifierOptions{}, 0},
 		{
 			"allowed_hosts", "allowed_hosts a.example b.example:8443", `{"allowed_hosts":["a.example","b.example:8443"]}`,
-			samesame.FetcherOptions{AllowedHosts: []string{"a.example", "b.example:8443"}}, samesame.VerifierOptions{}, 0,
+			wba.FetcherOptions{AllowedHosts: []string{"a.example", "b.example:8443"}}, wba.VerifierOptions{}, 0,
 		},
 		{
 			"allowed_hosts on two lines", "allowed_hosts a.example\nallowed_hosts b.example", `{"allowed_hosts":["a.example","b.example"]}`,
-			samesame.FetcherOptions{AllowedHosts: []string{"a.example", "b.example"}}, samesame.VerifierOptions{}, 0,
+			wba.FetcherOptions{AllowedHosts: []string{"a.example", "b.example"}}, wba.VerifierOptions{}, 0,
 		},
 		{
 			"fetch_timeout", "fetch_timeout 3s", `{"fetch_timeout":3000000000}`,
-			samesame.FetcherOptions{Timeout: 3 * time.Second}, samesame.VerifierOptions{}, 0,
+			wba.FetcherOptions{Timeout: 3 * time.Second}, wba.VerifierOptions{}, 0,
 		},
 		{
 			"ttl", "ttl 2h", `{"ttl":7200000000000}`,
-			samesame.FetcherOptions{TTL: 2 * time.Hour}, samesame.VerifierOptions{}, 0,
+			wba.FetcherOptions{TTL: 2 * time.Hour}, wba.VerifierOptions{}, 0,
 		},
 		{
 			"min_ttl", "min_ttl 5m", `{"min_ttl":300000000000}`,
-			samesame.FetcherOptions{MinTTL: 5 * time.Minute}, samesame.VerifierOptions{}, 0,
+			wba.FetcherOptions{MinTTL: 5 * time.Minute}, wba.VerifierOptions{}, 0,
 		},
 		{
 			"max_ttl", "max_ttl 12h", `{"max_ttl":43200000000000}`,
-			samesame.FetcherOptions{MaxTTL: 12 * time.Hour}, samesame.VerifierOptions{}, 0,
+			wba.FetcherOptions{MaxTTL: 12 * time.Hour}, wba.VerifierOptions{}, 0,
 		},
 		{
 			"negative_ttl", "negative_ttl 1m", `{"negative_ttl":60000000000}`,
-			samesame.FetcherOptions{NegativeTTL: time.Minute}, samesame.VerifierOptions{}, 0,
+			wba.FetcherOptions{NegativeTTL: time.Minute}, wba.VerifierOptions{}, 0,
 		},
 		{
 			"max_directory_size", "max_directory_size 32KiB", `{"max_directory_size":32768}`,
-			samesame.FetcherOptions{MaxBodySize: 32768}, samesame.VerifierOptions{}, 0,
+			wba.FetcherOptions{MaxBodySize: 32768}, wba.VerifierOptions{}, 0,
 		},
 		{
 			"max_cache_entries", "max_cache_entries 500", `{"max_cache_entries":500}`,
-			samesame.FetcherOptions{MaxCacheEntries: 500}, samesame.VerifierOptions{}, 0,
+			wba.FetcherOptions{MaxCacheEntries: 500}, wba.VerifierOptions{}, 0,
 		},
 		{
 			"max_concurrent_fetches", "max_concurrent_fetches 8", `{"max_concurrent_fetches":8}`,
-			samesame.FetcherOptions{MaxConcurrentFetches: 8}, samesame.VerifierOptions{}, 0,
+			wba.FetcherOptions{MaxConcurrentFetches: 8}, wba.VerifierOptions{}, 0,
 		},
 		{
 			"max_validity", "max_validity 1h", `{"max_validity":3600000000000}`,
-			samesame.FetcherOptions{}, samesame.VerifierOptions{MaxValidity: time.Hour}, 0,
+			wba.FetcherOptions{}, wba.VerifierOptions{MaxValidity: time.Hour}, 0,
 		},
 		{
 			"clock_skew", "clock_skew 30s", `{"clock_skew":30000000000}`,
-			samesame.FetcherOptions{}, samesame.VerifierOptions{ClockSkew: 30 * time.Second}, 0,
+			wba.FetcherOptions{}, wba.VerifierOptions{ClockSkew: 30 * time.Second}, 0,
 		},
 		{
 			"max_signatures", "max_signatures 2", `{"max_signatures":2}`,
-			samesame.FetcherOptions{}, samesame.VerifierOptions{MaxSignatures: 2}, 0,
+			wba.FetcherOptions{}, wba.VerifierOptions{MaxSignatures: 2}, 0,
 		},
 		{
 			"max_nonces", "max_nonces 1000", `{"max_nonces":1000}`,
-			samesame.FetcherOptions{}, samesame.VerifierOptions{}, 1000,
+			wba.FetcherOptions{}, wba.VerifierOptions{}, 1000,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
