@@ -19,6 +19,8 @@ section for that version. Merging the pull request tags the release.
 - A signature that covers two `Signature-Agent` members is attributed to the one named like its label; it used to get `invalid` with reason `profile`.
 - A bare `"signature-agent"` component verifies when the header holds one member without a parameter; it used to get `invalid` with reason `profile`.
 - Signatures with `alg="ml-dsa-44"` verify against ML-DSA-44 keys, published as JWKs with `"kty":"AKP"` and `"alg":"ML-DSA-44"`; such signatures used to get `unverified` with reason `key_unknown`.
+- `algorithms` setting: the signature algorithms accepted, most preferred first, from `ml-dsa-44`, `ed25519`, `rsa-pss-sha512`, `ecdsa-p256-sha256` and `ecdsa-p384-sha384`; the default is `ml-dsa-44 ed25519`, as in Cloudflare's `web-bot-auth` crate 0.9.0. Directives with different `algorithms` still share key directories and nonces.
+- A signature without an `alg` parameter verifies with its key's algorithm; it used to get `invalid` with reason `bad_signature`.
 
 ### Changed
 
@@ -31,6 +33,10 @@ section for that version. Merging the pull request tags the release.
 - A signature that gets `profile` for its `Signature-Agent` coverage, such as a header it does not cover or a covered member the header does not have, and is also expired, not yet valid or valid for too long, now gets reason `profile` instead of `expired`, `not_yet_valid` or `validity_too_long`, because the coverage is checked first, as in Cloudflare's crate.
 - Aegis checks signatures with its own copy of samesame v1.0.0's verification code, in `internal/wba`, instead of importing samesame; every request gets the same outcome and reason as before.
 - A request that repeats a signature label in `Signature-Input` or `Signature`, on one line or across lines, or whose signature covers the same component twice, now gets `invalid` with reason `malformed`, so `enforce` and `require` block it with `400`; Aegis used to check only the last instance of a repeated label and accepted a repeated component. If the access log shows `malformed` for an agent that verified before, that agent has to fix its signatures.
+- Signatures made with RSA-PSS or ECDSA keys no longer verify by default: they get `unverified` with reason `unsupported_algorithm`, which `require` blocks with a challenge. To keep accepting them, list their algorithm in `algorithms`, for example `algorithms ml-dsa-44 ed25519 rsa-pss-sha512`.
+- A request with several Web Bot Auth signatures is no longer `verified` by whichever signature passes: Aegis checks the one whose `alg` comes first in `algorithms` and gives the request its outcome, and a request whose signatures cannot be told apart, because one of them has no `alg` or two share the best algorithm, gets `invalid` with reason `ambiguous`, which `enforce` and `require` block with `403`. If the access log shows `ambiguous` for an agent, that agent has to give each of its signatures an `alg` of its own.
+- New reason codes `ambiguous` and `unsupported_algorithm`. A signature whose `alg` is not accepted, unknown or empty, `hmac-sha256` included, now gets `unverified` with `unsupported_algorithm` instead of `invalid` with `bad_signature`, so `enforce` no longer blocks it; one whose `alg` names another accepted algorithm than its key's gets `profile` instead of `bad_signature`. Routes and log filters that match on `{web_bot_auth.reason}` have to know the new codes.
+- A signature that covers `@authority` or `@target-uri` only with a parameter, such as `"@authority";req`, now gets `invalid` with reason `profile` instead of `bad_signature`, and one that covers another signature as `"signature";key="x"` without also covering `"signature-input";key="x"` and every component of `x` now gets `invalid` with reason `profile` where it used to verify. The agent has to cover those components.
 
 ### Deprecated
 
