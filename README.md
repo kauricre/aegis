@@ -196,7 +196,9 @@ An agent names its key directory in the `Signature-Agent` header. Aegis reads
 it as
 [`draft-ietf-webbotauth-httpsig-protocol-01`](https://datatracker.ietf.org/doc/draft-ietf-webbotauth-httpsig-protocol-01/)
 defines it, and where the draft leaves a case open, as Cloudflare's
-`web-bot-auth` crate 0.9.0 does. These forms verify:
+`web-bot-auth` crate 0.9.0 does. The test suite checks one set of requests
+with both Aegis and that crate and lists every request where their outcomes
+differ, with the reason. These forms verify:
 
 | `Signature-Agent` | Aegis downloads | `{web_bot_auth.agent}` |
 |---|---|---|
