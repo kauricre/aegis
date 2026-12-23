@@ -13,6 +13,8 @@ section for that version. Merging the pull request tags the release.
 
 ### Added
 
+- The documentation is a site at `https://kauricre.github.io/aegis/`, with a Markdown version of every page and an `llms.txt` index for AI agents; the README keeps the install steps and the minimal Caddyfile.
+
 ### Changed
 
 ### Deprecated
