@@ -202,3 +202,8 @@ go.work.sum
 
 # env file
 .env
+
+# Hugo build output of the docs site
+/site/public/
+/site/resources/
+/site/.hugo_build.lock

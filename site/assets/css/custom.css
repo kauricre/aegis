@@ -1,0 +1,5 @@
+/* Hextra centres the home page title and sets it flush on the text below. */
+#content > h1.hx\:text-center {
+  text-align: left;
+  margin-bottom: 1.5rem;
+}
