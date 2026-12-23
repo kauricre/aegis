@@ -383,6 +383,10 @@ type covered struct {
 
 	authority, targetURI bool
 
+	// signsTargetURI is true when @target-uri is covered, with or without
+	// parameters.
+	signsTargetURI bool
+
 	// agentCovered is true when a signature-agent component has no parameter
 	// or only key. agentBare is true when one has no parameter, and agentKeys
 	// holds the key of each one whose only parameter is key.
@@ -420,6 +424,10 @@ func coveredComponents(sigInputs *httpsfv.Dictionary, label string) (covered, er
 			return c, fmt.Errorf("%w: component %s covered twice", ErrMalformedSignature, id)
 		}
 		seen[id] = true
+
+		if name == "@target-uri" {
+			c.signsTargetURI = true
+		}
 
 		// Cloudflare's web-bot-auth crate 0.9.0 counts @authority and
 		// @target-uri only without parameters, which is also how verifyOne
@@ -630,6 +638,15 @@ func (v *Verifier) verifyOne(r *http.Request, sigInputs *httpsfv.Dictionary, age
 	}
 	if d.Alg != "" && d.Alg != alg {
 		return nil, invalid(label, fmt.Errorf("%w: alg %s is not the key's algorithm %s", ErrProfile, d.Alg, alg))
+	}
+
+	// httpsign v0.7.1 takes @target-uri from URL.String. For a path sent with a
+	// character that URLs must percent-encode, such as a raw #, that is the
+	// decoded path encoded again and not the path sent, so /a#b%2Fc would
+	// verify with a signature for /a%23b/c. RawPath is empty when encoding the
+	// decoded path gives the path sent.
+	if cov.signsTargetURI && r.URL.RawPath != "" && r.URL.RawPath != r.URL.EscapedPath() {
+		return nil, invalid(label, fmt.Errorf("%w: @target-uri is covered and the path was not sent percent-encoded", ErrBadSignature))
 	}
 
 	fields := httpsign.NewFields()
