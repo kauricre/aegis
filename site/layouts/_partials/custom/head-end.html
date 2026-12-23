@@ -1,0 +1,5 @@
+{{- /* llms.txt discovery. GitHub Pages cannot send a Link header. */ -}}
+{{- with .OutputFormats.Get "markdown" }}
+<link rel="alternate" type="text/markdown" href="{{ .RelPermalink }}" />
+{{- end }}
+<link rel="describedby" href="{{ "llms.txt" | relURL }}" />

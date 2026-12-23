@@ -1,0 +1,38 @@
+baseURL: https://kauricre.github.io/aegis/
+title: Aegis
+locale: en
+enableGitInfo: false
+disableKinds: [taxonomy, term, rss]
+
+module:
+  imports:
+    - path: github.com/imfing/hextra
+
+# Hextra publishes /docs/modes.md. llms.txt wants /docs/modes/index.md for a
+# page whose URL has no file name.
+outputFormats:
+  markdown:
+    mediaType: text/markdown
+    baseName: index
+    isPlainText: true
+
+outputs:
+  home: [html, markdown, llms]
+  section: [html, markdown]
+  page: [html, markdown]
+
+params:
+  navbar:
+    displayLogo: false
+  description: Aegis is a Caddy module that checks Web Bot Auth signatures on incoming requests and tells the rest of the Caddy config the outcome of each check.
+
+menu:
+  main:
+    - name: Docs
+      pageRef: /docs
+      weight: 1
+    - name: GitHub
+      url: https://github.com/kauricre/aegis
+      weight: 2
+      params:
+        icon: github

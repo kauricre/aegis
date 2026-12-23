@@ -1,0 +1,11 @@
+# {{ site.Title }}
+
+> {{ site.Params.description }}
+
+Base URL: {{ site.BaseURL }}
+{{ range $group := slice "Get started" "Reference" "Operations" }}
+## {{ $group }}
+{{ range where site.RegularPages.ByWeight "Params.group" $group }}
+- [{{ .Title }}]({{ with .OutputFormats.Get "markdown" }}{{ strings.TrimPrefix site.Home.RelPermalink .RelPermalink }}{{ end }}): {{ .Description }}
+{{- end }}
+{{ end -}}
