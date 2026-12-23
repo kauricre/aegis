@@ -424,6 +424,31 @@ func TestSignatureForRewrittenURLIsInvalid(t *testing.T) {
 	}
 }
 
+func TestSignatureForReencodedPathIsInvalid(t *testing.T) {
+	agent := newAgent(t)
+	// The rewrite turns the path sent into the one signed.
+	s := serve(t, `
+	route {
+		rewrite * /a%23b/c
+		web_bot_auth
+		respond "{web_bot_auth.outcome} {web_bot_auth.reason}"
+	}`)
+
+	for _, tc := range []struct{ sent, want string }{
+		{"/a%23b/c", "verified "},
+		{"/a#b%2Fc", "invalid bad_signature"},
+	} {
+		t.Run(tc.sent, func(t *testing.T) {
+			r := signComponents(t, agent, get(t, s.url+"/a%23b/c"), "@target-uri")
+			// The client writes Opaque into the request line as it is.
+			r.URL.Opaque = tc.sent
+			if got := s.send(t, r); got != tc.want {
+				t.Errorf("response = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestHeaderChangeBeforeModuleBreaksSignature(t *testing.T) {
 	agent := newAgent(t)
 	// samesame accepts only signatures that cover @authority or @target-uri,

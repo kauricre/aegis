@@ -1741,6 +1741,13 @@ func TestVerifyComponentValues(t *testing.T) {
 		// The path sent decodes to the same characters as the one signed.
 		{name: "@request-target sent with a raw number sign", target: "/a#b%2Fc", signed: "/a%23b/c", wantOutcome: OutcomeInvalid},
 		{name: "@path sent with a raw number sign", target: "/a#b%2Fc", component: `"@path"`, signed: "/a%23b/c", wantOutcome: OutcomeInvalid},
+		{name: "@target-uri sent with a raw number sign", target: "/a#b%2Fc", component: `"@target-uri"`, signed: "http://example.com/a%23b/c", wantOutcome: OutcomeInvalid},
+		{name: "@target-uri with a parameter sent with a raw number sign", target: "/a#b%2Fc", component: `"@target-uri";tr`, signed: "http://example.com/a%23b/c", wantOutcome: OutcomeInvalid},
+		{name: "@target-uri absolute form sent with a raw number sign", target: "http://example.com/a#b%2Fc", component: `"@target-uri"`, signed: "http://example.com/a%23b/c", wantOutcome: OutcomeInvalid},
+		{name: "raw brace in @target-uri signed encoded", target: "/a{b", component: `"@target-uri"`, signed: "http://example.com/a%7Bb", wantOutcome: OutcomeInvalid},
+		{name: "raw non-ASCII character in @target-uri signed encoded", target: "/é", component: `"@target-uri"`, signed: "http://example.com/%C3%A9", wantOutcome: OutcomeInvalid},
+		{name: "@target-uri signed as sent", target: "/a%23b/c?d=%2F", component: `"@target-uri"`, signed: "http://example.com/a%23b/c?d=%2F", wantOutcome: OutcomeVerified},
+		{name: "@target-uri with an encoded slash signed as sent", target: "/a%23b%2Fc", component: `"@target-uri"`, signed: "http://example.com/a%23b%2Fc", wantOutcome: OutcomeVerified},
 		{name: "absolute form signed as sent", target: "http://example.com/a", wantOutcome: OutcomeVerified},
 		{name: "absolute form signed as a path", target: "http://example.com/a", signed: "/a", wantOutcome: OutcomeInvalid},
 
