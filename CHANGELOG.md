@@ -17,9 +17,24 @@ section for that version. Merging the pull request tags the release.
 
 ### Changed
 
+- A request sent with characters outside ASCII unencoded in its query, such as `?q=café`, now gets `invalid` with reason `bad_signature`, which `enforce` and `require` block with `403`, when its signature covers `@query`, `@target-uri` or `@request-target`; it used to verify. The agent has to percent-encode the query and sign it as sent.
+- Signatures are now checked with version 0.7.1 of the `httpsign` library instead of 0.6.1, which follows RFC 9421 more closely. If the access log shows `bad_signature` for an agent that verified before, the other entries of this version say what that agent has to change.
+- A signature that covers `@authority` now verifies only when the agent signed the host in lowercase and without an empty or default port, `443` for `https` and `80` for `http`; for a request with `Host: EXAMPLE.com`, `Host: example.com:443` or `Host: example.com:`, an agent that signs that value as sent used to verify and now gets `invalid` with reason `bad_signature`, which `enforce` and `require` block with `403`, and one that signs `example.com` used to get that and now verifies.
+- A signature that covers `@request-target` now verifies for a path with percent-encoding when the agent signed the path as sent, such as `/a%20b`, which used to get `invalid` with reason `bad_signature`; an agent that signs the decoded path, such as `/a b`, or only the path of a request sent with the full URL in its request line, used to verify and now gets `invalid` with reason `bad_signature`, which `enforce` and `require` block with `403`. The agent has to sign the request target exactly as it sends it.
+- A signature that covers `@path` for a request sent with characters such as `{` or `|` unencoded in the path now verifies when the agent signed the path as sent, which used to get `invalid` with reason `bad_signature`; an agent that sends `/a{b` and signs `/a%7Bb` used to verify and now gets that, which `enforce` and `require` block with `403`.
+- A request sent with characters outside ASCII unencoded in its path, when its signature covers `@path` or `@request-target`, or in the value of a header its signature covers, now gets `invalid` with reason `bad_signature`, which `enforce` and `require` block with `403`; it used to verify. The agent has to encode the path or leave the header out of the signature.
+- A signature that covers a query parameter with `"@query-param"` now verifies when the agent signed `*` as `*` and `~` as `%7E`, which used to get `invalid` with reason `bad_signature`; an agent that signs `*` as `%2A`, `~` as `~` or bytes that are not UTF-8 as sent, or covers a parameter whose name occurs twice in the query, used to verify and now gets `invalid` with reason `bad_signature`, which `enforce` and `require` block with `403`.
+- A signature that covers a header with the `sf` parameter, such as `"content-digest";sf`, now gets `invalid` with reason `bad_signature`, which `enforce` and `require` block with `403`; it used to verify when the header was a dictionary. The agent has to cover the header without `sf`.
+- A signature that covers one member of a dictionary header, as `"x";key="a"`, now gets `invalid` with reason `bad_signature`, which `enforce` and `require` block with `403`, when a quoted string in that member is split over two header lines; it used to verify. The agent has to send the string on one line.
+- A signature on a request whose query holds `;` or an invalid percent-encoding such as `%zz` now verifies; it used to get `invalid` with reason `bad_signature` whatever it covered.
+- A signature that covers more than 64 components now gets `invalid` with reason `profile`, which `enforce` and `require` block with `403`; it used to verify. The agent has to cover fewer components.
+
 ### Deprecated
 
 ### Fixed
+
+- A signature that covers `@request-target` for `/files/a/b`, `/a?b=1` or `/a` no longer verifies for a request sent to `/files/a%2Fb`, `/a%3Fb=1` or `/a?`; such a request now gets `invalid` with reason `bad_signature`, which `enforce` and `require` block with `403`.
+- A signature that covers `@path` for `/a%23b/c` no longer verifies for a request sent to `/a#b%2Fc`; such a request now gets `invalid` with reason `bad_signature`, which `enforce` and `require` block with `403`.
 
 ## [0.3.0] - 2026-12-22
 

@@ -342,10 +342,10 @@ func signWithoutNonce(t *testing.T, agent testAgent, r *http.Request) *http.Requ
 	return r
 }
 
-// signMethodAndURL signs r as agent with httpsign, samesame's signature engine.
-// Unlike sign, the signature also covers r's method and full URL (@method and
-// @target-uri), which samesame's signer never covers, and has no nonce.
-func signMethodAndURL(t *testing.T, agent testAgent, r *http.Request) *http.Request {
+// signComponents signs r as agent with httpsign, samesame's signature engine.
+// Unlike sign, the signature covers components beside its Signature-Agent
+// member and has no nonce.
+func signComponents(t *testing.T, agent testAgent, r *http.Request, components ...string) *http.Request {
 	t.Helper()
 	origin := strings.TrimSuffix(agent.directory, samesame.WellKnownPath)
 	r.Header.Set("Signature-Agent", fmt.Sprintf("%s=%q", samesame.DefaultLabel, origin))
@@ -355,7 +355,7 @@ func signMethodAndURL(t *testing.T, agent testAgent, r *http.Request) *http.Requ
 		SetKeyID(agent.KeyID()).
 		SetExpiresAfter(int64(samesame.DefaultExpiry.Seconds()))
 	fields := httpsign.NewFields().
-		AddHeaders("@method", "@target-uri", "@authority").
+		AddHeaders(components...).
 		AddDictHeader("signature-agent", samesame.DefaultLabel)
 	signer, err := httpsign.NewEd25519Signer(agent.key, cfg, *fields)
 	if err != nil {
