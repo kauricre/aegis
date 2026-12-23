@@ -13,6 +13,16 @@ section for that version. Merging the pull request tags the release.
 
 ### Added
 
+### Changed
+
+### Deprecated
+
+### Fixed
+
+## [0.3.1] - 2026-12-23
+
+### Added
+
 - The documentation is a site at `https://kauricre.github.io/aegis/`, with a Markdown version of every page and an `llms.txt` index for AI agents; the README keeps the install steps and the minimal Caddyfile. [#36](https://github.com/kauricre/aegis/pull/36)
 
 ### Changed
@@ -29,8 +39,6 @@ section for that version. Merging the pull request tags the release.
 - A signature that covers one member of a dictionary header, as `"x";key="a"`, now gets `invalid` with reason `bad_signature`, which `enforce` and `require` block with `403`, when a quoted string in that member is split over two header lines; it used to verify. The agent has to send the string on one line. [#40](https://github.com/kauricre/aegis/pull/40)
 - A signature on a request whose query holds `;` or an invalid percent-encoding such as `%zz` now verifies; it used to get `invalid` with reason `bad_signature` whatever it covered. [#40](https://github.com/kauricre/aegis/pull/40)
 - A signature that covers more than 64 components now gets `invalid` with reason `profile`, which `enforce` and `require` block with `403`; it used to verify. The agent has to cover fewer components. [#40](https://github.com/kauricre/aegis/pull/40)
-
-### Deprecated
 
 ### Fixed
 
