@@ -377,9 +377,10 @@ and `nonce_store_timeout` in [Shared nonce store](#shared-nonce-store).
 `nonce_store_timeout` is applied by Aegis, with a default of its own, `250ms`,
 and `algorithms`, described in
 [Signatures and algorithms](#signatures-and-algorithms), has a default of its
-own too, `ml-dsa-44 ed25519`. The others go to the code that checks the signatures, which Aegis copied from
-[samesame](https://github.com/TecharoHQ/samesame) v1.0.0, and an absent one
-keeps samesame's default.
+own too, `ml-dsa-44 ed25519`. The others go to the code that checks the
+signatures, which Aegis copied from
+[samesame](https://github.com/TecharoHQ/samesame) v1.0.0 together with its
+defaults, and an absent one keeps the default in the table below.
 
 ```caddyfile
 web_bot_auth {
@@ -404,7 +405,7 @@ web_bot_auth {
 }
 ```
 
-| Setting | What it sets | Default (samesame v1.0.0) |
+| Setting | What it sets | Default |
 |---|---|---|
 | `allowed_hosts` | the only hosts that key directories are downloaded from, at any URL on them | any host |
 | `fetch_timeout` | how long one key directory download may take | `5s` |
@@ -425,7 +426,7 @@ web_bot_auth {
 Durations take Caddy's units, such as `30s`, `1h` or `2d`, and sizes take
 units such as `64KiB` or `1MB`. Zero and negative values fail config load, and
 so does a `min_ttl` greater than `max_ttl`, where an absent one counts as
-samesame's default, and an `algorithms` that is empty or has a name it does
+its default, and an `algorithms` that is empty or has a name it does
 not know or names twice. In JSON config, the settings are fields of the
 `web_bot_auth` handler with the same names; `max_directory_size` is in bytes,
 `algorithms` is a list of strings, and `nonce_store` is an object that names the module in `store`, next to the
@@ -455,7 +456,7 @@ nonces either. An agent's key directory is then downloaded once for all of them,
 reload keeps the cache when a directive of the new config has the same
 settings, so the reload makes no agent wait for a new download. Settings are
 the same only when written the same: an absent setting differs from one set to
-samesame's default, so a directive without `fetch_timeout` and one with
+its default, so a directive without `fetch_timeout` and one with
 `fetch_timeout 5s` use separate caches, and a reload that adds
 `fetch_timeout 5s` starts a new cache.
 
@@ -533,7 +534,7 @@ new nonces pushes out one of its own.
 
 A config reload keeps the nonces of each `max_nonces` value that a directive
 of the new config still has. An absent `max_nonces` counts as a value of its
-own, different from `max_nonces 65536`, samesame's default: directives with
+own, different from `max_nonces 65536`, the default: directives with
 one and the other remember separate nonces, and a reload from one to the
 other forgets them.
 
