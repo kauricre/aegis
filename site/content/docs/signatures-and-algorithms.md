@@ -45,4 +45,5 @@ A signature whose key's algorithm `algorithms` does not list gets
 The checked signature must cover `"@authority"` or `"@target-uri"` without
 parameters. A signature that covers another one, as `"signature";key="x"`,
 must also cover `"signature-input";key="x"` and every component that `x`
-covers. Otherwise it gets `invalid` with reason `profile`.
+covers. Otherwise it gets `invalid` with reason `profile`. A signature that
+covers more than 64 components also gets `invalid` with reason `profile`.
