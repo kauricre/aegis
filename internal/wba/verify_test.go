@@ -6,7 +6,9 @@ import (
 	"cmp"
 	"context"
 	"crypto"
+	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -804,6 +806,80 @@ func TestVerifyNestedCoverageIsLinear(t *testing.T) {
 	t.Logf("Verify took %s for 50,000 nested components", elapsed)
 }
 
+func TestVerifyComponentLimit(t *testing.T) {
+	t.Parallel()
+
+	key := mustGenerate(t, "ed25519")
+	v, err := NewVerifier(VerifierOptions{StaticKeys: []crypto.PublicKey{key.Public()}})
+	if err != nil {
+		t.Fatalf("NewVerifier: %v", err)
+	}
+
+	for _, tt := range []struct {
+		components  int
+		wantOutcome Outcome
+		err         error
+	}{
+		{components: 64, wantOutcome: OutcomeVerified},
+		{components: 65, wantOutcome: OutcomeInvalid, err: ErrProfile},
+	} {
+		t.Run(fmt.Sprint(tt.components), func(t *testing.T) {
+			t.Parallel()
+
+			r := httptest.NewRequest(http.MethodGet, "https://example.com/", nil)
+			fields := httpsign.NewFields().AddHeader("@authority")
+			for n := range tt.components - 1 {
+				name := fmt.Sprintf("x%d", n)
+				r.Header.Set(name, "1")
+				fields.AddHeader(name)
+			}
+			signCustom(t, r, key, "sig1",
+				httpsign.NewSignConfig().SetTag(TagWebBotAuth).SetKeyID(mustThumbprint(t, key.Public())).SetExpiresAfter(60), fields)
+
+			_, err := v.Verify(r)
+			if got := OutcomeOf(err); got != tt.wantOutcome {
+				t.Fatalf("outcome: want %s, got %s (%v)", tt.wantOutcome, got, err)
+			}
+			if tt.err != nil && !errors.Is(err, tt.err) {
+				t.Errorf("error: want %v, got %v", tt.err, err)
+			}
+		})
+	}
+}
+
+// Guards against httpsign v0.7.1 comparing each covered component with every
+// other one before it checks the signature. A request with 100,000 components
+// and a known keyid took 28 seconds of CPU without a valid signature. The test
+// is not parallel so that other tests do not slow it.
+func TestVerifyManyComponentsIsFast(t *testing.T) {
+	key := mustGenerate(t, "ed25519")
+	v, err := NewVerifier(VerifierOptions{StaticKeys: []crypto.PublicKey{key.Public()}})
+	if err != nil {
+		t.Fatalf("NewVerifier: %v", err)
+	}
+
+	components := make([]string, 100000)
+	for n := range components {
+		components[n] = fmt.Sprintf(`"x%d"`, n)
+	}
+	now := time.Now().Unix()
+	r := httptest.NewRequest(http.MethodGet, "https://example.com/", nil)
+	r.Header.Set("Signature-Input", fmt.Sprintf(`sig1=("@authority" %s);created=%d;expires=%d;keyid=%q;tag="web-bot-auth"`,
+		strings.Join(components, " "), now, now+60, mustThumbprint(t, key.Public())))
+	r.Header.Set("Signature", "sig1=:AA==:")
+
+	start := time.Now()
+	_, err = v.Verify(r)
+	elapsed := time.Since(start)
+	if !errors.Is(err, ErrProfile) {
+		t.Errorf("want %v, got %v", ErrProfile, err)
+	}
+	if elapsed > 5*time.Second {
+		t.Errorf("Verify took %s for 100,000 components", elapsed)
+	}
+	t.Logf("Verify took %s for 100,000 components", elapsed)
+}
+
 // The time checks keep samesame's clock_skew and max_validity, which
 // Cloudflare's web-bot-auth crate 0.9.0 does not have. Otherwise they follow
 // the crate. created is checked first, then expires, both before the key is
@@ -1583,6 +1659,156 @@ func TestCoveredComponentsIdentity(t *testing.T) {
 				t.Errorf("want no error, got %v", err)
 			case tt.err != nil && !errors.Is(err, tt.err):
 				t.Errorf("want %v, got %v", tt.err, err)
+			}
+		})
+	}
+}
+
+// A signature over @request-target verifies only for the URL that was signed,
+// and not for one whose path decodes to the same characters.
+func TestVerifyRequestTarget(t *testing.T) {
+	t.Parallel()
+
+	key := mustGenerate(t, "ed25519")
+	v, err := NewVerifier(VerifierOptions{StaticKeys: []crypto.PublicKey{key.Public()}, AllowInsecure: true})
+	if err != nil {
+		t.Fatalf("NewVerifier: %v", err)
+	}
+
+	for _, tt := range []struct {
+		name         string
+		signed, sent string
+		wantOutcome  Outcome
+		err          error
+	}{
+		{name: "path as signed", signed: "/files/a/b", sent: "/files/a/b", wantOutcome: OutcomeVerified},
+		{name: "path and query as signed", signed: "/a?b=1", sent: "/a?b=1", wantOutcome: OutcomeVerified},
+		{name: "slash sent encoded", signed: "/files/a/b", sent: "/files/a%2Fb", wantOutcome: OutcomeInvalid, err: ErrBadSignature},
+		{name: "question mark sent encoded", signed: "/a?b=1", sent: "/a%3Fb=1", wantOutcome: OutcomeInvalid, err: ErrBadSignature},
+		{name: "empty query added", signed: "/a", sent: "/a?", wantOutcome: OutcomeInvalid, err: ErrBadSignature},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			signed := httptest.NewRequest(http.MethodGet, tt.signed, nil)
+			signCustom(t, signed, key, "sig1",
+				httpsign.NewSignConfig().SetTag(TagWebBotAuth).SetKeyID(mustThumbprint(t, key.Public())).SetExpiresAfter(60),
+				httpsign.NewFields().AddHeaders("@authority", "@request-target"))
+			sent := httptest.NewRequest(http.MethodGet, tt.sent, nil)
+			sent.Header = signed.Header
+
+			_, err := v.Verify(sent)
+			if got := OutcomeOf(err); got != tt.wantOutcome {
+				t.Fatalf("outcome: want %s, got %s (%v)", tt.wantOutcome, got, err)
+			}
+			if tt.err != nil && !errors.Is(err, tt.err) {
+				t.Errorf("error: want %v, got %v", tt.err, err)
+			}
+		})
+	}
+}
+
+// The values of covered components follow RFC 9421 Section 2. The signature
+// base is written by hand, because httpsign would sign the same values it
+// verifies.
+func TestVerifyComponentValues(t *testing.T) {
+	t.Parallel()
+
+	key := mustGenerate(t, "ed25519")
+	v, err := NewVerifier(VerifierOptions{StaticKeys: []crypto.PublicKey{key.Public()}, AllowInsecure: true})
+	if err != nil {
+		t.Fatalf("NewVerifier: %v", err)
+	}
+
+	for _, tt := range []struct {
+		name        string
+		host        string // example.com when empty
+		https       bool
+		target      string   // / when empty
+		header      []string // the lines of the X-A header
+		authority   string   // the signed @authority, example.com when empty
+		component   string   // the component covered beside @authority, "@request-target" when empty
+		signed      string   // the signed value of component, target when empty
+		wantOutcome Outcome
+	}{
+		{name: "encoded slash signed as sent", target: "/files/a%2Fb", wantOutcome: OutcomeVerified},
+		{name: "encoded space signed as sent", target: "/a%20b", wantOutcome: OutcomeVerified},
+		{name: "encoded space signed decoded", target: "/a%20b", signed: "/a b", wantOutcome: OutcomeInvalid},
+		{name: "empty query signed as sent", target: "/a?", wantOutcome: OutcomeVerified},
+		// RFC 9421 Section 2.5 allows only ASCII in a component value.
+		{name: "raw non-ASCII character signed as sent", target: "/é", wantOutcome: OutcomeInvalid},
+		{name: "raw number sign signed as sent", target: "/a#b", wantOutcome: OutcomeVerified},
+		// The path sent decodes to the same characters as the one signed.
+		{name: "@request-target sent with a raw number sign", target: "/a#b%2Fc", signed: "/a%23b/c", wantOutcome: OutcomeInvalid},
+		{name: "@path sent with a raw number sign", target: "/a#b%2Fc", component: `"@path"`, signed: "/a%23b/c", wantOutcome: OutcomeInvalid},
+		{name: "absolute form signed as sent", target: "http://example.com/a", wantOutcome: OutcomeVerified},
+		{name: "absolute form signed as a path", target: "http://example.com/a", signed: "/a", wantOutcome: OutcomeInvalid},
+
+		{name: "raw brace in @path signed as sent", target: "/a{b", component: `"@path"`, wantOutcome: OutcomeVerified},
+		{name: "raw brace in @path signed encoded", target: "/a{b", component: `"@path"`, signed: "/a%7Bb", wantOutcome: OutcomeInvalid},
+		{name: "raw pipe in @path signed encoded", target: "/a|b", component: `"@path"`, signed: "/a%7Cb", wantOutcome: OutcomeInvalid},
+		{name: "raw non-ASCII character in @path signed encoded", target: "/é", component: `"@path"`, signed: "/%C3%A9", wantOutcome: OutcomeInvalid},
+
+		{name: "raw non-ASCII query in @query", target: "/?a=é", component: `"@query"`, signed: "?a=é", wantOutcome: OutcomeInvalid},
+		{name: "raw non-ASCII query in @target-uri", target: "/?a=é", component: `"@target-uri"`, signed: "http://example.com/?a=é", wantOutcome: OutcomeInvalid},
+		{name: "raw non-ASCII query in @request-target", target: "/?a=é", wantOutcome: OutcomeInvalid},
+		{name: "raw non-ASCII query not covered", target: "/?a=é", component: `"@method"`, signed: "GET", wantOutcome: OutcomeVerified},
+		{name: "semicolon in the query", target: "/?a;b", component: `"@query"`, signed: "?a;b", wantOutcome: OutcomeVerified},
+		{name: "semicolon in a query not covered", target: "/?a;b", component: `"@method"`, signed: "GET", wantOutcome: OutcomeVerified},
+		{name: "invalid percent-encoding in the query", target: "/?a=%zz", component: `"@query"`, signed: "?a=%zz", wantOutcome: OutcomeVerified},
+		{name: "invalid percent-encoding in a query not covered", target: "/?a=%zz", component: `"@method"`, signed: "GET", wantOutcome: OutcomeVerified},
+
+		{name: "@query-param asterisk signed as is", target: "/?a=x*y", component: `"@query-param";name="a"`, signed: "x*y", wantOutcome: OutcomeVerified},
+		{name: "@query-param asterisk signed encoded", target: "/?a=x*y", component: `"@query-param";name="a"`, signed: "x%2Ay", wantOutcome: OutcomeInvalid},
+		{name: "@query-param tilde signed encoded", target: "/?a=x~y", component: `"@query-param";name="a"`, signed: "x%7Ey", wantOutcome: OutcomeVerified},
+		{name: "@query-param tilde signed as is", target: "/?a=x~y", component: `"@query-param";name="a"`, signed: "x~y", wantOutcome: OutcomeInvalid},
+		{name: "@query-param invalid UTF-8 signed as U+FFFD", target: "/?a=%FF", component: `"@query-param";name="a"`, signed: "%EF%BF%BD", wantOutcome: OutcomeVerified},
+		{name: "@query-param invalid UTF-8 signed as sent", target: "/?a=%FF", component: `"@query-param";name="a"`, signed: "%FF", wantOutcome: OutcomeInvalid},
+		// httpsign v0.6.1 wrote one line into the signature base for each value.
+		{name: "@query-param name sent twice", target: "/?a=1&a=2", component: `"@query-param";name="a"`, signed: "1\n\"@query-param\";name=\"a\": 2", wantOutcome: OutcomeInvalid},
+
+		{name: "non-ASCII header value", header: []string{"é"}, component: `"x-a"`, signed: "é", wantOutcome: OutcomeInvalid},
+		{name: "header covered with sf", header: []string{"a=1,  b=2"}, component: `"x-a";sf`, signed: "a=1, b=2", wantOutcome: OutcomeInvalid},
+		{name: "String split over two header lines", header: []string{`b="x`, `y"`}, component: `"x-a";key="b"`, signed: `"x,y"`, wantOutcome: OutcomeInvalid},
+
+		{name: "uppercase host signed as sent", host: "EXAMPLE.com", authority: "EXAMPLE.com", wantOutcome: OutcomeInvalid},
+		{name: "uppercase host signed in lowercase", host: "EXAMPLE.com", wantOutcome: OutcomeVerified},
+		{name: "port 80 over http signed as sent", host: "example.com:80", authority: "example.com:80", wantOutcome: OutcomeInvalid},
+		{name: "port 80 over http left out", host: "example.com:80", wantOutcome: OutcomeVerified},
+		{name: "port 443 over https signed as sent", host: "example.com:443", https: true, authority: "example.com:443", wantOutcome: OutcomeInvalid},
+		{name: "port 443 over https left out", host: "example.com:443", https: true, wantOutcome: OutcomeVerified},
+		{name: "empty port signed as sent", host: "example.com:", authority: "example.com:", wantOutcome: OutcomeInvalid},
+		{name: "empty port left out", host: "example.com:", wantOutcome: OutcomeVerified},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			r := httptest.NewRequest(http.MethodGet, cmp.Or(tt.target, "/"), nil)
+			r.Host = cmp.Or(tt.host, "example.com")
+			if tt.https {
+				r.TLS = &tls.ConnectionState{}
+			}
+			for _, line := range tt.header {
+				r.Header.Add("X-A", line)
+			}
+			now := time.Now().Unix()
+			component := cmp.Or(tt.component, `"@request-target"`)
+			params := fmt.Sprintf(`("@authority" %s);created=%d;expires=%d;keyid=%q;tag="web-bot-auth"`, component, now, now+60, mustThumbprint(t, key.Public()))
+			base := fmt.Sprintf("\"@authority\": %s\n%s: %s\n\"@signature-params\": %s",
+				cmp.Or(tt.authority, "example.com"), component, cmp.Or(tt.signed, tt.target, "/"), params)
+			sig, err := key.Sign(nil, []byte(base), crypto.Hash(0))
+			if err != nil {
+				t.Fatalf("Sign: %v", err)
+			}
+			r.Header.Set("Signature-Input", "sig1="+params)
+			r.Header.Set("Signature", "sig1=:"+base64.StdEncoding.EncodeToString(sig)+":")
+
+			_, err = v.Verify(r)
+			if got := OutcomeOf(err); got != tt.wantOutcome {
+				t.Fatalf("outcome: want %s, got %s (%v)", tt.wantOutcome, got, err)
+			}
+			if tt.wantOutcome == OutcomeInvalid && !errors.Is(err, ErrBadSignature) {
+				t.Errorf("error: want %v, got %v", ErrBadSignature, err)
 			}
 		})
 	}

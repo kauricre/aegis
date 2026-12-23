@@ -396,9 +396,29 @@ func TestSignatureSurvivesRewrites(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := serve(t, tc.directives)
-			r := signMethodAndURL(t, agent, get(t, s.url+"/prefix/path?q=1"))
+			r := signComponents(t, agent, get(t, s.url+"/prefix/path?q=1"), "@method", "@target-uri", "@authority", "@request-target")
 			if got := s.send(t, r); got != "verified" {
 				t.Errorf("outcome = %q, want verified", got)
+			}
+		})
+	}
+}
+
+func TestSignatureForRewrittenURLIsInvalid(t *testing.T) {
+	agent := newAgent(t)
+	s := serve(t, `
+	route {
+		rewrite * /public
+		web_bot_auth
+		respond "{web_bot_auth.outcome} {web_bot_auth.reason}"
+	}`)
+
+	for _, component := range []string{"@request-target", "@path"} {
+		t.Run(component, func(t *testing.T) {
+			r := signComponents(t, agent, get(t, s.url+"/public"), "@authority", component)
+			r.URL.Path = "/admin"
+			if got := s.send(t, r); got != "invalid bad_signature" {
+				t.Errorf("response = %q, want %q", got, "invalid bad_signature")
 			}
 		})
 	}
