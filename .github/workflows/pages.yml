@@ -1,0 +1,46 @@
+name: Pages
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      # The image runs as its own user, which cannot write to the checkout or
+      # to the image's cache directory as the runner's user.
+      - name: Build the site
+        run: >
+          docker run --rm --user "$(id -u):$(id -g)" -e HUGO_CACHEDIR=/tmp/hugo
+          -v "$PWD/site":/project ghcr.io/gohugoio/hugo:v0.173.0 build --gc --minify
+      - run: go run ./scripts/sitecheck site/public /aegis/
+      - if: github.event_name == 'push'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site/public
+
+  deploy:
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
