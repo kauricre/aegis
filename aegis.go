@@ -551,20 +551,20 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 		}
 	}
 
-	// The verifier checks the method and URL the request arrived with, which
-	// Caddy stores before any handler runs, so a rewrite before this handler
-	// does not break the signature. Caddy stores no headers, so a header
-	// change before it still does.
+	// The verifier checks the method, URL and request target the request
+	// arrived with, which Caddy stores before any handler runs, so a rewrite
+	// before this handler does not break the signature. Caddy stores no
+	// headers, so a header change before it still does.
 	orig := r.Context().Value(caddyhttp.OriginalRequestCtxKey).(http.Request)
 
-	// httpsign, wba's signature engine, writes the scheme and host into
-	// the URL it verifies, so the verifier gets a copy of r with its own copy of
-	// the stored URL. When a signature covers a trailer field, httpsign also
-	// reads the whole body, with no size limit, so the copy has no body.
+	// httpsign, wba's signature engine, takes @request-target from RequestURI,
+	// which a rewrite changes along with the URL. When a signature covers a
+	// trailer field, httpsign also reads the whole body, with no size limit, so
+	// the verifier's copy of r has no body.
 	v := *r
-	u := *orig.URL
 	v.Method = orig.Method
-	v.URL = &u
+	v.URL = orig.URL
+	v.RequestURI = orig.RequestURI
 	v.Body = http.NoBody
 
 	res, err := h.verifier.Verify(&v)

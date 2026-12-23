@@ -76,7 +76,6 @@ func verifierFunc(pub crypto.PublicKey) (newHTTPVerifier, string, error) {
 		if k.Parameters() != mldsa.MLDSA44() {
 			return nil, "", fmt.Errorf("%w: %s", ErrUnsupportedKey, k.Parameters())
 		}
-		// httpsign v0.6.1 verifies ML-DSA only through jwx's JWS verifier.
 		// The JWS algorithm follows from the key, which is ML-DSA-44 here.
 		return func(c *httpsign.VerifyConfig, f httpsign.Fields) (*httpsign.Verifier, error) {
 			return httpsign.NewJWSVerifier(nil, k, c, f)

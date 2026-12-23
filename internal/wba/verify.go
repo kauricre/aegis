@@ -31,6 +31,12 @@ const (
 	// DefaultMaxSignatures is the default number of web-bot-auth signatures
 	// the verifier will look at in one request.
 	DefaultMaxSignatures = 4
+
+	// maxComponents is the most components a signature may cover. httpsign
+	// v0.7.1 compares each of them with every other one before it checks the
+	// signature, so the cost grows with the square of their number. The
+	// largest signature in the protocol draft's examples covers seven.
+	maxComponents = 64
 )
 
 // Lookup is how the key directory of a Signature-Agent member is found. The
@@ -373,6 +379,8 @@ func componentID(name string, params *httpsfv.Params) (string, error) {
 // covered is what verifyOne needs to know about a signature's covered
 // components, read from Signature-Input.
 type covered struct {
+	components int // how many are covered
+
 	authority, targetURI bool
 
 	// agentCovered is true when a signature-agent component has no parameter
@@ -394,6 +402,7 @@ func coveredComponents(sigInputs *httpsfv.Dictionary, label string) (covered, er
 	if !ok {
 		return c, fmt.Errorf("%w: Signature-Input %q is not an inner list", ErrMalformedSignature, label)
 	}
+	c.components = len(list.Items)
 
 	seen := make(map[string]bool, len(list.Items))
 	for _, item := range list.Items {
@@ -592,6 +601,11 @@ func (v *Verifier) verifyOne(r *http.Request, sigInputs *httpsfv.Dictionary, age
 		return nil, invalid(label, fmt.Errorf("%w: expires is not after created", ErrProfile))
 	case d.Expires.Sub(*d.Created) > v.opts.MaxValidity:
 		return nil, invalid(label, fmt.Errorf("%w: %s, limit is %s", ErrValidityTooLong, d.Expires.Sub(*d.Created), v.opts.MaxValidity))
+	}
+
+	// Checked before the key is looked up, so such a request fetches nothing.
+	if cov.components > maxComponents {
+		return nil, invalid(label, fmt.Errorf("%w: %d components covered, limit is %d", ErrProfile, cov.components, maxComponents))
 	}
 
 	key, identifier, verr := v.resolveKey(r.Context(), label, keyID, member, now)
