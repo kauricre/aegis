@@ -87,7 +87,7 @@ Each page has a Markdown version at the same URL with `index.md` added, and
 
 ## License
 
-AGPL-3.0. See [LICENSE](LICENSE).
+Copyright (C) 2026 kauricre. AGPL-3.0. See [LICENSE](LICENSE).
 
 The verification code in `internal/wba` is copied from
 [samesame](https://github.com/TecharoHQ/samesame) v1.0.0, which is AGPL-3.0,
