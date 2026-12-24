@@ -215,9 +215,10 @@ const vectorDirectory = `{"keys": [
 // with the licence text in testdata/cloudflare/LICENSE, from the files
 // web_bot_auth_architecture_v1.json and web_bot_auth_architecture_v2.json in
 // packages/web-bot-auth/test/test_data, each checked one minute after it was
-// signed. The sig2 vectors are those of the protocol draft's Appendix E. The
-// sig1 vectors carry no Signature-Agent, so samesame could verify them only
-// with keys configured out of band, which web_bot_auth does not take.
+// signed. Aegis changed their form, from JSON to this Go table. The sig2
+// vectors are those of the protocol draft's Appendix E. The sig1 vectors carry
+// no Signature-Agent, so samesame could verify them only with keys configured
+// out of band, which web_bot_auth does not take.
 var cloudflareVectors = []vector{
 	{
 		name: "Cloudflare architecture_v1 rsa-pss sig1", now: 1735689660,

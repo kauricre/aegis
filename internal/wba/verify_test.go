@@ -1,4 +1,5 @@
 // Copied from github.com/TecharoHQ/samesame v1.0.0 (verify_test.go), AGPL-3.0, and modified for Aegis from 2026-12-21.
+// Holds tests ported from Rust from github.com/cloudflare/web-bot-auth 0.9.0, Copyright (c) 2025 Cloudflare, Inc., Apache-2.0, and changed for Aegis.
 
 package wba
 

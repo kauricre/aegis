@@ -1,4 +1,5 @@
 // Copied from github.com/TecharoHQ/samesame v1.0.0 (directory_test.go), AGPL-3.0, and modified for Aegis from 2026-12-21.
+// Holds tests ported from Rust from github.com/cloudflare/web-bot-auth 0.9.0, Copyright (c) 2025 Cloudflare, Inc., Apache-2.0, and changed for Aegis.
 
 package wba
 
@@ -21,7 +22,7 @@ import (
 // httpsig-protocol-00 E.2.3 directory.
 const testEd25519JWK = `{"kty":"OKP","crv":"Ed25519","kid":"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U","x":"JrQLj5P_89iXES9-vFgrIy29clF9CC_oPPsw3c5D0bs","use":"sig"}`
 
-// A P-256 key that is not an RFC 9421 test key.
+// The P-256 key of RFC 7515 Appendix A.3.1, which is not an RFC 9421 test key.
 const (
 	otherP256JWK = `{"kty":"EC","crv":"P-256","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"}`
 )
